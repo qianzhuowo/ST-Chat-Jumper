@@ -31,9 +31,9 @@ export function createState() {
       favoritesPreviewMessageListenerAttached: false,
       favoritesRenderSeq: 0,
       favoriteSyncSeq: 0,
-      suppressNextChatClick: false,
+      endClickSuppression: null,
       pinDown: null,
-      pinListenersAttached: false,
+      detachPinListeners: null,
       favoritesRegexEnginePromise: null
     },
     editing: {

@@ -18,6 +18,7 @@ export const requiredServices = [
   "getRawMessageTextFromContext",
   "getSelectionContextInElement",
   "getSelectionInfo",
+  "listenChatSurface",
   "log",
   "openEditor",
   "restoreWindowScrollStable",
@@ -236,27 +237,25 @@ export function createFeature({ state, dependencies }) {
     if (!state.editing.quickEditState) return;
     detachQuickEditOutsideListener();
 
-    const onPointerDown = (e) => {
+    const onPointerDown = ({ target }) => {
       if (!state.editing.quickEditState) return;
 
       const root = document.getElementById(constants.ROOT_ID);
-      if (root && root.contains(e.target)) return;
+      if (root && root.contains(target)) return;
 
       const mesEl = document.querySelector(`#chat .mes[mesid="${state.editing.quickEditState.mesId}"]`);
-      if (mesEl && mesEl.contains(e.target)) return;
+      if (mesEl && mesEl.contains(target)) return;
 
       // 点击在编辑 textarea 上也不触发保存
       const ta = getCurrentEditTextarea();
-      if (ta && ta.contains(e.target)) return;
+      if (ta && ta.contains(target)) return;
 
       // 其他地方：自动保存
       void quickEditSave();
     };
 
-    document.addEventListener('pointerdown', onPointerDown, true);
-    state.editing.quickEditState.detachOutside = () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-    };
+    // Chat surface: a press inside another floor's card iframe also counts as "outside".
+    state.editing.quickEditState.detachOutside = dependencies.listenChatSurface('pointerdown', onPointerDown, true);
   }
 
   async function quickEditOpen() {

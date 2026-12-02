@@ -1,7 +1,8 @@
 const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
-let configModule, radialModule, registryModule, viewModule, radialSettingsModule;
+let configModule, radialModule, registryModule, viewModule, radialSettingsModule, frameBridgeModule;
 before(async () => {
+  frameBridgeModule = await import('../src/frame-bridge.js');
   configModule = await import('../src/radial-config.js');
   radialModule = await import('../src/radial.js');
   viewModule = await import('../src/radial-view.js');
@@ -99,7 +100,7 @@ function runtime(overrides = {}) {
   Object.assign(globalThis, { document, window, innerWidth: 1000, innerHeight: 700 });
   const config = { ...configModule.defaultRadialConfig(), menus: legacyMenus(), enabled: true, mouseEnabled: true, ...overrides };
   const executed = [];
-  const services = radialModule.createFeature({ dependencies: { ...viewModule.createFeature(), getRadialConfig: () => config, getCurrentFloor: () => ({ id: 7, total: 9 }), executeShortcutAction: async a => executed.push(a) } });
+  const services = radialModule.createFeature({ dependencies: { ...viewModule.createFeature(), ...frameBridgeModule.createFeature(), getRadialConfig: () => config, getCurrentFloor: () => ({ id: 7, total: 9 }), executeShortcutAction: async a => executed.push(a) } });
   services.installRadialGestures();
   return { document, window, config, services, executed, opened: () => document.body.children.length > 0 };
 }

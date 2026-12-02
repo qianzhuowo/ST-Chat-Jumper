@@ -34,6 +34,7 @@ index.js → application.js → 功能工厂
 | `swipe-previewer.js` | Swipe Previewer 扩展联动：检测其消息按钮是否存在，按“选中楼层 → 当前楼层”的同一规则点击对应楼层的原生按钮 |
 | `range.js` | 楼层/区间解析、区间事务、前后翻段、恢复默认视图；守护 tt managed DOM 所有权 |
 | `message-content.js` | 消息文本、swipe 分支和当前快照读取 |
+| `frame-bridge.js` | 聊天输入面：`listenChatSurface` 同时监听宿主 document 与楼层内同源卡片 iframe（LittleWhiteBox / JS-Slash-Runner），把 iframe 事件换算为宿主坐标并归属到 iframe 元素；轮盘手势、点选收藏、快速编辑外部点击都只经此入口 |
 | `selection.js` | 选中文字提取、归一化、编辑框文本匹配/偏移映射 |
 | `editing.js` | 快速编辑生命周期、高亮定位、外部点击保存、宿主原生删除委托 |
 | `actions.js` | 工具栏 action 分派，不放 UI 模板或持久化实现 |

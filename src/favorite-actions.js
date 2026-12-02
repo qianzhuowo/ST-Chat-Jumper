@@ -12,12 +12,14 @@ export const requiredServices = [
   "getFavoritePanelElement",
   "getFavoriteQuickLabel",
   "getHostContext",
+  "listenChatSurface",
   "removeFavoriteById",
   "resolveFavoriteTarget",
   "restoreWindowScrollStable",
   "scrollMessageInChat",
   "showFloorRange",
   "showHostDialog",
+  "styleChatFrames",
   "toastInfo",
   "toastSuccess",
   "toastWarn",
@@ -137,31 +139,24 @@ export function createFeature({ state, dependencies }) {
     if (state.favorites.pinMode) dependencies.toastInfo('点选收藏：请点击要收藏的楼层（按 ESC 退出）');
   }
 
+  // Pin-pick and outside-close input comes from the chat surface, so presses on card iframes count too.
+  // `target` is the host element (the iframe for card content), which lives inside its `.mes` floor.
   function bindRootOutsideClose(root) {
-    const onPointerDown = (e) => {
-      if (root.contains(e.target)) return;
-      if (document.getElementById(constants.FAVORITES_MODAL_ID)?.contains(e.target)) return;
-      if (document.getElementById(constants.FAVORITE_QUICK_MENU_OVERLAY_ID)?.contains(e.target)) return;
+    return dependencies.listenChatSurface('pointerdown', ({ target }) => {
+      if (root.contains(target)) return;
+      if (document.getElementById(constants.FAVORITES_MODAL_ID)?.contains(target)) return;
+      if (document.getElementById(constants.FAVORITE_QUICK_MENU_OVERLAY_ID)?.contains(target)) return;
       dependencies.closeFavoriteQuickMenu();
-    };
-
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => {
-      try {
-        document.removeEventListener('pointerdown', onPointerDown, true);
-      } catch {
-        /* ignore */
-      }
-    };
+    }, true);
   }
 
-  function onPinPointerDown(e) {
+  function onPinPointerDown({ event: e, x, y }) {
     if (!state.favorites.pinMode) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    state.favorites.pinDown = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    state.favorites.pinDown = { x, y, pointerId: e.pointerId };
   }
 
-  async function onPinPointerUp(e) {
+  async function onPinPointerUp({ event: e, target, x, y }) {
     if (!state.favorites.pinMode) return;
 
     if (state.favorites.pinDown && state.favorites.pinDown.pointerId !== e.pointerId) return;
@@ -169,15 +164,15 @@ export function createFeature({ state, dependencies }) {
     state.favorites.pinDown = null;
     if (!down) return;
 
-    const dx = e.clientX - down.x;
-    const dy = e.clientY - down.y;
+    const dx = x - down.x;
+    const dy = y - down.y;
     const CLICK_THRESHOLD = 8;
     if (Math.hypot(dx, dy) > CLICK_THRESHOLD) return; // 认为是拖拽/滚动
 
     const root = document.getElementById(constants.ROOT_ID);
-    if (root && root.contains(e.target)) return; // 点在插件自身上
+    if (root && root.contains(target)) return; // 点在插件自身上
 
-    const mesEl = e.target?.closest?.('#chat .mes[mesid]');
+    const mesEl = target?.closest?.('#chat .mes[mesid]');
     if (!mesEl) return;
 
     const mesId = parseInt(mesEl.getAttribute('mesid') || '', 10);
@@ -193,26 +188,21 @@ export function createFeature({ state, dependencies }) {
 
     // 在等待保存前结束点选并拦截 click，避免异步 I/O 期间重复收藏。
     // 阻止本次点击（click 事件）继续触发酒馆自身逻辑
-    state.favorites.suppressNextChatClick = true;
-    setTimeout(() => {
-      state.favorites.suppressNextChatClick = false;
-    }, 400);
+    suppressNextChatClick();
 
     // 一次点选后自动退出点选模式，但保留收藏面板
     setPinMode(false);
     if (await saved) dependencies.toastSuccess(`已收藏：${dependencies.formatFloorLabel(mesId)}`);
   }
 
-  function onPinClickCapture(e) {
-    const mesEl = e.target?.closest?.('#chat .mes[mesid]');
+  function onPinClickCapture({ event: e, target }) {
+    const mesEl = target?.closest?.('#chat .mes[mesid]');
     if (!mesEl) return;
 
     const root = document.getElementById(constants.ROOT_ID);
-    if (root && root.contains(e.target)) return;
+    if (root && root.contains(target)) return;
 
-    if (!state.favorites.pinMode && !state.favorites.suppressNextChatClick) return;
-
-    state.favorites.suppressNextChatClick = false;
+    if (!state.favorites.pinMode) return;
 
     // 捕获阶段拦截 click，避免触发消息选择/菜单等行为
     e.preventDefault();
@@ -220,7 +210,26 @@ export function createFeature({ state, dependencies }) {
     e.stopImmediatePropagation?.();
   }
 
-  function onPinKeyDown(e) {
+  // The pick ends pin mode (and its listeners) on pointerup, before the browser's click follows; the click
+  // of that same press is swallowed by its own short-lived listener so neither ST nor a card reacts to it.
+  function suppressNextChatClick() {
+    state.favorites.endClickSuppression?.();
+    const remove = dependencies.listenChatSurface('click', ({ event }) => {
+      finish();
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+    }, true);
+    const timer = setTimeout(finish, 400);
+    function finish() {
+      clearTimeout(timer);
+      remove();
+      if (state.favorites.endClickSuppression === finish) state.favorites.endClickSuppression = null;
+    }
+    state.favorites.endClickSuppression = finish;
+  }
+
+  function onPinKeyDown({ event: e }) {
     if (!state.favorites.pinMode) return;
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -228,23 +237,32 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
+  // Card iframes are separate documents: the host pin cursor (`body.stcj-pin-mode #chat .mes`) cannot reach
+  // them, so the computed host cursor is mirrored into every chat frame while pin mode lasts.
+  function stylePinCursorInFrames() {
+    const mes = document.querySelector('#chat .mes[mesid]');
+    const cursor = mes ? getComputedStyle(mes).cursor : '';
+    if (!cursor || cursor === 'auto') return () => {};
+    return dependencies.styleChatFrames(`*, *::before, *::after { cursor: ${cursor} !important; }`);
+  }
+
   function attachPinPickListeners() {
-    if (state.favorites.pinListenersAttached) return;
-    state.favorites.pinListenersAttached = true;
-    document.addEventListener('pointerdown', onPinPointerDown, true);
-    document.addEventListener('pointerup', onPinPointerUp, true);
-    document.addEventListener('click', onPinClickCapture, true);
-    document.addEventListener('keydown', onPinKeyDown, true);
+    if (state.favorites.detachPinListeners) return;
+    const removers = [
+      dependencies.listenChatSurface('pointerdown', onPinPointerDown, true),
+      dependencies.listenChatSurface('pointerup', onPinPointerUp, true),
+      dependencies.listenChatSurface('click', onPinClickCapture, true),
+      dependencies.listenChatSurface('keydown', onPinKeyDown, true),
+      stylePinCursorInFrames(),
+    ];
+    state.favorites.detachPinListeners = () => removers.forEach(remove => remove());
   }
 
   function detachPinPickListeners() {
-    if (!state.favorites.pinListenersAttached) return;
-    state.favorites.pinListenersAttached = false;
-    document.removeEventListener('pointerdown', onPinPointerDown, true);
-    document.removeEventListener('pointerup', onPinPointerUp, true);
-    document.removeEventListener('click', onPinClickCapture, true);
-    document.removeEventListener('keydown', onPinKeyDown, true);
+    const detach = state.favorites.detachPinListeners;
+    state.favorites.detachPinListeners = null;
+    detach?.();
   }
 
-  return { promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItemFromRecentList, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, onPinPointerDown, onPinPointerUp, onPinClickCapture, onPinKeyDown, attachPinPickListeners, detachPinPickListeners };
+  return { promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItemFromRecentList, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, attachPinPickListeners, detachPinPickListeners };
 }

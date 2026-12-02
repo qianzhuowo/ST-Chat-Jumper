@@ -3,6 +3,7 @@ import * as constants from './constants.js';
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "clamp",
+  "getChatFrames",
   "getMessageTextContainer"
 ];
 
@@ -63,10 +64,9 @@ export function createFeature({ state, dependencies }) {
       /* ignore */
     }
 
-    // 2) iframe 内选择（同源/可访问的情况下）
+    // 2) 聊天卡片 iframe 内选择（同源/可访问的情况下）
     try {
-      const frames = document.querySelectorAll('#chat iframe');
-      for (const iframe of frames) {
+      for (const iframe of dependencies.getChatFrames()) {
         try {
           const win = iframe.contentWindow;
           const doc = iframe.contentDocument;
