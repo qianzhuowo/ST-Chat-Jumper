@@ -51,17 +51,17 @@ test('feature dependency contracts and state paths match production references',
     }
 });
 
-test('settings retain local storage format and default merging', () => {
+test('single toolbar settings migrate into the first device layout', () => {
     const storage = environment();
     storage.set('st_chat_jumper_settings_v1', JSON.stringify({ orientation: 'horizontal', scale: 99, x: 12, collapsed: true }));
     const app = createApplication(hostImports);
-    assert.equal(app.state.layout.settings.orientation, 'horizontal');
+    assert.equal(app.state.layout.settings.bars[0].orientation, 'horizontal');
     assert.equal(app.state.layout.settings.scale, 1.5);
-    assert.equal(app.state.layout.settings.x, 12);
+    assert.equal(app.state.layout.settings.bars[0].x, 12);
     app.services.saveSettings();
     const saved = JSON.parse(storage.get('st_chat_jumper_settings_v1'));
-    assert.equal(saved.collapsed, true);
-    assert.equal(saved.orientation, 'horizontal');
+    assert.equal(saved.bars[0].collapsed, true);
+    assert.equal(saved.bars[0].orientation, 'horizontal');
     assert.equal(saved.favPanelCustom, false);
 });
 
@@ -164,4 +164,36 @@ test('host style ownership restores preexisting CSS rather than removing host st
     assert.equal(values.get('overscroll-behavior'), 'auto');
     assert.equal(values.has('color'), false);
     assert.equal(context.state.host.hostStyleWrites.size, 0);
+});
+
+test('toolbar choices are independent; hiding a bar keeps its local position and button layout', () => {
+    const storage = environment();
+    const host = { extensionSettings: { 'ST-Chat-Jumper': { buttons: [{ id: 'quickEdit', enabled: false }] } } };
+    window.SillyTavern = { getContext: () => host };
+    const { services: api, state } = createApplication(hostImports);
+    assert.equal(api.getToolbarCount(), 1);
+    assert.ok(state.layout.settings.bars.every(b => !b.dragHandle));
+    api.setToolbarCount(4);
+    assert.equal(api.getToolbarCount(), 3);
+    const buttons = api.getButtonSettings(2);
+    buttons.find(b => b.id === 'openRadial').enabled = true;
+    api.saveButtonSettings(buttons, 2);
+    api.updateToolbar(2, { orientation: 'horizontal', dragHandle: true });
+    state.layout.settings.bars[2].rx = 0.65;
+    api.setToolbarCount(1);
+    const next = createApplication(hostImports);
+    assert.equal(next.services.getToolbarCount(), 1);
+    next.services.setToolbarCount(3);
+    const [first, second, third] = next.state.layout.settings.bars;
+    assert.equal(first.rx, null);
+    assert.equal(second.dragHandle, false);
+    assert.equal(third.rx, 0.65);
+    assert.equal(third.dragHandle, true);
+    assert.equal(third.orientation, 'horizontal');
+    const enabled = (i, id) => next.services.getButtonSettings(i).find(b => b.id === id).enabled;
+    assert.equal(enabled(0, 'quickEdit'), false);
+    assert.equal(enabled(2, 'quickEdit'), true);
+    assert.equal(enabled(0, 'openRadial'), false);
+    assert.equal(enabled(2, 'openRadial'), true);
+    assert.equal(JSON.parse(storage.get('st_chat_jumper_settings_v1')).toolbarCount, 3);
 });

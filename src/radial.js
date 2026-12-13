@@ -1,6 +1,6 @@
 import { resolveSubringBounds, resolveWheelAppearance, arcHitIndex } from './radial-view.js';
 import { normalizeRadialAppearance } from './radial-config.js';
-export const requiredServices = ['getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame'];
+export const requiredServices = ['getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame', 'getSelectionInfo', 'shouldSuppressButtonAction', 'toastInfo'];
 
 export function radialHitTest(x, y, center, count, deadZone, cancelDistance, rotation = 0) {
   const dx = x - center.x, dy = y - center.y;
@@ -13,7 +13,7 @@ export function radialCenter(x, y, radius, width, height) {
   return { x: width < margin * 2 ? width / 2 : Math.max(margin, Math.min(width - margin, x)), y: height < margin * 2 ? height / 2 : Math.max(margin, Math.min(height - margin, y)) };
 }
 export function isRadialExcluded(target) {
-  return !target?.closest || !!target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="button"], [role="combobox"], [role="slider"], summary, audio, video, [draggable="true"], [role="dialog"], dialog, .popup, #stcj-root, #stcj-settings-window, #stcj-settings-panel, .stcj-favorites-modal');
+  return !target?.closest || !!target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="button"], [role="combobox"], [role="slider"], summary, audio, video, [draggable="true"], [role="dialog"], dialog, .popup, [data-action="openRadial"], #stcj-root, #stcj-settings-window, #stcj-settings-panel, .stcj-favorites-modal');
 }
 // Message edit box (ST/TT share the frontend) and the bottom composer.
 export const EDITOR_SELECTOR = '#curEditTextarea';
@@ -32,18 +32,99 @@ export function radialTargetAllowed({ target, innerTarget = target }, config, ki
   if (kind === 'key') return true;
   return (kind === 'touch' ? config.touchScope : config.mouseScope) === 'page' || !!target.closest('#chat');
 }
-export function createFeature({ dependencies }) {
+export function createFeature({ state, dependencies }) {
   let detach = null, pending = null, active = null, holdTimer = null, submenuTimer = null;
-  let taps = null, consumed = null, lastPoint = null, previousFocus = null, duo = null;
+  let taps = null, consumed = null, lastPoint = null, previousFocus = null;
+  let launcherPress = null;
+  const launchers = new Map();
   const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
   const clearSubmenu = () => { clearTimeout(submenuTimer); submenuTimer = null; };
+  const markConsumed = (x, y, other = null) => { consumed = { x, y, other, until: Date.now() + 400 }; };
+  function nearConsumed(x, y, distance) {
+    if (!consumed || consumed.until <= Date.now()) return false;
+    return [consumed, consumed.other].some(p => p && Math.hypot(x - p.x, y - p.y) < distance);
+  }
   function cancelRadial() {
-    clearHold(); clearSubmenu(); pending = null;
+    clearHold(); clearSubmenu();
+    pending = null; taps = null; launcherPress = null; consumed = null;
     if (active) {
+      active.selectionInfo = null;
+      active.releaseTouch?.();
       active.overlay.remove(); active = null;
-      if (previousFocus?.isConnected) previousFocus.focus?.({ preventScroll: true });
+      if (previousFocus?.isConnected && previousFocus !== document.activeElement) previousFocus.focus?.({ preventScroll: true });
       previousFocus = null;
     }
+  }
+  function dispatch(action) {
+    const selectionInfo = active.selectionInfo;
+    cancelRadial();
+    if (action) void dependencies.executeShortcutAction(action, selectionInfo);
+  }
+
+  // Capture before the browser can move focus or collapse a range. The button
+  // owns this press; neither a toolbar drag nor its compatibility click may fire.
+  function bindRadialLauncher(button) {
+    for (const [el, remove] of launchers) if (el === button || !el.isConnected) remove();
+    const listeners = [];
+    const on = (type, fn, options) => {
+      button.addEventListener(type, fn, options);
+      listeners.push(() => button.removeEventListener(type, fn, options));
+    };
+    const stop = e => { if (e.cancelable) e.preventDefault(); e.stopPropagation(); };
+    const blocked = () => !button.isConnected || button.disabled || button.classList.contains('stcj-disabled') ||
+      state.layout.isDragging || dependencies.shouldSuppressButtonAction();
+    function launch(selectionInfo) {
+      const viewport = window.visualViewport;
+      const x = viewport ? viewport.offsetLeft + viewport.width / 2 : innerWidth / 2;
+      const y = viewport ? viewport.offsetTop + viewport.height / 2 : innerHeight / 2;
+      if (!openRadial(x, y, null, false, { keepFocus: true, selectionInfo })) {
+        dependencies.toastInfo('请先在 Chat Jumper 设置中启用快捷轮盘。');
+      }
+    }
+    for (const type of ['touchstart', 'touchend', 'mousedown', 'contextmenu', 'selectstart', 'dragstart']) on(type, stop, { passive: false });
+    on('pointerdown', e => {
+      stop(e);
+      launcherPress = null;
+      if (e.button !== 0 || e.isPrimary === false || blocked()) return;
+      launcherPress = { button, id: e.pointerId, x: e.clientX, y: e.clientY, selectionInfo: dependencies.getSelectionInfo() };
+      if (e.isTrusted) button.setPointerCapture?.(e.pointerId);
+    });
+    const owns = e => launcherPress?.button === button && launcherPress.id === e.pointerId;
+    const moved = e => Math.hypot(e.clientX - launcherPress.x, e.clientY - launcherPress.y) >= 10;
+    on('pointermove', e => { if (owns(e) && moved(e)) launcherPress = null; });
+    on('pointercancel', e => { if (owns(e)) launcherPress = null; });
+    on('lostpointercapture', e => { if (e.target === button && owns(e)) launcherPress = null; });
+    on('pointerup', e => {
+      stop(e);
+      if (!owns(e)) return;
+      const press = launcherPress;
+      const drag = moved(e);
+      launcherPress = null;
+      const rect = button.getBoundingClientRect();
+      if (drag || e.button !== 0 || e.isPrimary === false || blocked() || e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
+      launch(press.selectionInfo);
+      markConsumed(e.clientX, e.clientY);
+    });
+    on('click', e => {
+      stop(e);
+      if (e.detail === 0 && !active && !blocked()) launch(dependencies.getSelectionInfo());
+    });
+    if (button.tagName !== 'BUTTON') {
+      button.tabIndex = 0;
+      button.setAttribute('role', 'button');
+      on('keydown', e => {
+        if (e.defaultPrevented || (e.key !== 'Enter' && e.key !== ' ')) return;
+        stop(e);
+        if (!e.repeat && !active && !blocked()) launch(dependencies.getSelectionInfo());
+      });
+    }
+    const unbind = () => {
+      if (launcherPress?.button === button) launcherPress = null;
+      for (const remove of listeners) remove();
+      launchers.delete(button);
+    };
+    launchers.set(button, unbind);
+    return unbind;
   }
   function menuById(id) { return active?.config.menus.find(m => m.id === id); }
   function computeWheelMetrics(config, menu, origin, activeSubmenu = null) {
@@ -92,10 +173,10 @@ export function createFeature({ dependencies }) {
       subSelected: a.subSelected,
       parentIndex: a.lockedParentIndex,
       activeTier: 'main',
-      onChoose: i => { if (a.pointerId == null) chooseMain(i); },
-      onSubChoose: i => { if (a.pointerId == null) chooseSub(i); },
+      onChoose: i => { if (active === a && a.pointerId == null) chooseMain(i); },
+      onSubChoose: i => { if (active === a && a.pointerId == null) chooseSub(i); },
       // The centre always closes the whole wheel, also while a secondary ring is shown.
-      onCenter: () => cancelRadial(),
+      onCenter: () => { if (active === a) cancelRadial(); },
       liveValues: a.liveValues,
     });
     const ring = a.view.element;
@@ -148,22 +229,14 @@ export function createFeature({ dependencies }) {
       render();
       return;
     }
-    cancelRadial();
-    if (item?.action) void dependencies.executeShortcutAction(item.action);
+    dispatch(item?.action);
   }
   function chooseSub(index) {
     if (!active?.submenu) return;
-    const item = active.submenu.items[index];
-    if (!item?.action) {
-      // Empty secondary slot clears hit and never executes a parent or stale action.
-      cancelRadial();
-      return;
-    }
-    cancelRadial();
-    void dependencies.executeShortcutAction(item.action);
+    dispatch(active.submenu.items[index]?.action);
   }
   // keepFocus: opened from an on-screen button while typing; leave focus (and the soft keyboard) in the editor.
-  function openRadial(x = innerWidth / 2, y = innerHeight / 2, pointerId = null, touch = false, { keepFocus = false } = {}) {
+  function openRadial(x = innerWidth / 2, y = innerHeight / 2, pointerId = null, touch = false, { keepFocus = false, selectionInfo, holdTarget } = {}) {
     cancelRadial();
     const config = dependencies.getRadialConfig(); if (!config.enabled) return false;
     const menu = config.menus.find(m => m.id === 'main');
@@ -175,6 +248,8 @@ export function createFeature({ dependencies }) {
     const liveValues = { floor: dependencies.getCurrentFloor() };
     active = {
       config,
+      selectionInfo: selectionInfo === undefined ? dependencies.getSelectionInfo() : selectionInfo,
+      holdTarget,
       liveValues,
       center: metrics.center,
       radius: metrics.radius,
@@ -192,6 +267,7 @@ export function createFeature({ dependencies }) {
       enteredSubring: false,
       focusTier: 'main',
     };
+    overlay.addEventListener('mousedown', e => e.preventDefault());
     overlay.addEventListener('click', e => { if (e.target === overlay) cancelRadial(); });
     document.body.append(overlay); render(); if (!keepFocus) overlay.focus({ preventScroll: true });
     // Custom icons come from the separate user icon file; re-render once it arrives.
@@ -335,101 +411,133 @@ export function createFeature({ dependencies }) {
       const required = name === 'altShift' ? ['alt', 'shift'] : name === 'ctrlShift' ? ['ctrl', 'shift'] : name === 'none' ? [] : [name];
       return ['alt', 'ctrl', 'shift', 'meta'].every(key => !!e[`${key}Key`] === (required.includes(key)));
     };
-    const markConsumed = (x, y) => { consumed = { x, y, until: Date.now() + 400 }; };
+    const contains = (el, target) => !!el && (target === el || el.contains?.(target));
+    function holding(target) {
+      const origin = pending?.mode === 'longPress' && !pending.second ? pending.target : active?.holdTarget;
+      return contains(origin, target);
+    }
+    const allowPair = (input, c) => c.enabled && c.touchTwoFinger &&
+      (input.target.closest?.(EDITOR_SELECTOR) || radialTargetAllowed(input, c, 'touch'));
+    function startHold(p) {
+      if (pending !== p || !openRadial(p.x, p.y, p.id, true, { keepFocus: true, selectionInfo: p.selectionInfo, holdTarget: p.target })) return;
+      // Keep ordinary scrolling passive. Only an activated hold owns its original touch stream.
+      active.releaseTouch = dependencies.listenChatSurface('touchmove', ({ event, innerTarget }) => {
+        if (holding(innerTarget) && event.cancelable) event.preventDefault();
+      }, { capture: true, passive: false });
+    }
     surface('pointerdown', input => {
-      const { event: e, x, y } = input;
+      const { event: e, x, y, frame, innerTarget } = input;
       consumed = null;
-      // Two-finger tap candidate: system text selection only ever uses one finger.
-      if (e.pointerType === 'touch') {
-        const now = Date.now();
-        if (e.isPrimary) duo = { first: { id: e.pointerId, x, y, input }, time: now, second: null, ups: 0 };
-        else if (duo && !duo.second && now - duo.time < 250) duo.second = { id: e.pointerId, x, y };
-        else duo = null;
-      }
       if (active) {
         if (active.pointerId != null && e.pointerId !== active.pointerId) cancelRadial();
-        // Point-select mode: pressing anywhere outside the painted wheel closes it (mouse and touch alike);
-        // the press and its click are swallowed so nothing underneath is activated.
         else if (active.pointerId == null && !onWheel(x, y)) {
           cancelRadial(); markConsumed(x, y);
-          e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault();
+          e.stopImmediatePropagation();
         }
+        if (e.cancelable) e.preventDefault();
         return;
       }
       const c = dependencies.getRadialConfig();
       const touch = e.pointerType === 'touch';
-      if (!radialTargetAllowed(input, c, touch ? 'touch' : 'mouse') || e.isPrimary === false) { cancelRadial(); taps = null; return; }
-      if (touch ? c.touchMode === 'off' : !c.mouseEnabled || e.button !== c.mouseButton || !modifier(e, c.modifier)) return;
-      cancelRadial();
-      pending = { id: e.pointerId, x, y, touch, time: Date.now(), config: c };
-      if (touch && c.touchMode === 'longPress') {
+      // A pair must consist of two overlapping touches on the same allowed surface.
+      // Keep the first touch's snapshot even if the first native tap clears the range.
+      if (e.isPrimary === false) {
         const p = pending;
-        holdTimer = setTimeout(() => { if (pending !== p) return; pending = null; openRadial(p.x, p.y, p.id, true); markConsumed(p.x, p.y); }, c.longPress);
+        if (touch && p?.touch && !p.second && p.frame === frame && p.id !== e.pointerId &&
+            Date.now() - p.time < 250 && allowPair(input, c)) {
+          clearHold(); taps = null;
+          p.second = { id: e.pointerId, x, y };
+        } else cancelRadial();
+        return;
       }
+      const allowed = radialTargetAllowed(input, c, touch ? 'touch' : 'mouse');
+      const mode = touch && allowed ? c.touchMode : 'off';
+      if (touch ? mode === 'off' && !allowPair(input, c)
+                : !allowed || !c.mouseEnabled || e.button !== c.mouseButton || !modifier(e, c.modifier)) {
+        cancelRadial();
+        return;
+      }
+      clearHold(); launcherPress = null;
+      const time = Date.now();
+      if (taps && (mode !== 'multiTap' || taps.frame !== frame || time - taps.time > c.tapInterval || Math.hypot(x - taps.x, y - taps.y) > 24)) taps = null;
+      const selectionInfo = taps ? taps.selectionInfo : dependencies.getSelectionInfo();
+      pending = { id: e.pointerId, x, y, touch, time, config: c, frame, target: innerTarget, mode, selectionInfo };
+      if (mode === 'longPress') holdTimer = setTimeout(startHold, c.longPress, pending);
     }, true);
+    function contact(p, id) { return p?.id === id ? p : p?.second?.id === id ? p?.second : null; }
     surface('pointermove', ({ event: e, x, y }) => {
       lastPoint = { x, y };
-      if (duo) { const d = duo.first.id === e.pointerId ? duo.first : duo.second?.id === e.pointerId ? duo.second : null; if (d && Math.hypot(x - d.x, y - d.y) > 10) duo = null; }
-      if (pending && e.pointerId === pending.id) {
-        const p = pending;
-        if (Math.hypot(x - p.x, y - p.y) >= (p.touch ? 10 : p.config.threshold)) {
-          clearHold(); pending = null;
-          if (!p.touch) { openRadial(p.x, p.y, p.id); markConsumed(p.x, p.y); }
-          else taps = null; // Scrolling always wins before activation.
-        }
+      const p = pending;
+      const point = contact(p, e.pointerId);
+      if (point && Math.hypot(x - point.x, y - point.y) >= (p.touch ? 10 : p.config.threshold)) {
+        if (p.touch) cancelRadial(); // Scrolling/pinching always wins before activation.
+        else if (openRadial(p.x, p.y, p.id, false, { selectionInfo: p.selectionInfo })) markConsumed(p.x, p.y);
       }
       if (active && (active.pointerId == null || active.pointerId === e.pointerId)) {
         selectAt(x, y);
         if (active.pointerId != null && e.cancelable) e.preventDefault();
       }
     }, { capture: true, passive: false });
-    surface('pointerup', ({ event: e, x: upX, y: upY }) => {
-      if (duo?.second && !active && (e.pointerId === duo.first.id || e.pointerId === duo.second.id) && ++duo.ups === 2) {
-        const d = duo; duo = null; const c = dependencies.getRadialConfig();
-        const allowed = c.enabled && c.touchTwoFinger && (d.first.input.target.closest?.(EDITOR_SELECTOR) || radialTargetAllowed(d.first.input, c, 'touch'));
-        if (allowed && Date.now() - d.time < 400) {
-          const x = (d.first.x + d.second.x) / 2, y = (d.first.y + d.second.y) / 2;
-          if (e.cancelable) e.preventDefault();
-          openRadial(x, y, null, true, { keepFocus: true }); markConsumed(x, y); return;
-        }
-      }
-      if (pending?.id === e.pointerId) {
-        const p = pending; clearHold(); pending = null;
-        if (p.touch && p.config.touchMode === 'multiTap' && Date.now() - p.time < p.config.tapInterval) {
-          const now = Date.now();
-          if (!taps || now - taps.time > p.config.tapInterval || Math.hypot(taps.x - p.x, taps.y - p.y) > 24) taps = { count: 0, x: p.x, y: p.y };
-          taps.count++; taps.time = now;
-          if (taps.count >= p.config.tapCount) { e.stopImmediatePropagation(); taps = null; openRadial(p.x, p.y); markConsumed(p.x, p.y); if (e.cancelable) e.preventDefault(); }
-        }
-      }
-      if (active?.pointerId === e.pointerId) {
-        markConsumed(upX, upY);
-        e.stopImmediatePropagation(); // Activated gestures own this release (including pin-pick listeners).
-        const i = active.selected;
-        const subIdx = active.subSelected;
-        const wasInSubring = active.enteredSubring;
+    function finishTap(p, point, e, x, y) {
+      const now = Date.now();
+      if (Math.hypot(x - point.x, y - point.y) >= 10) { cancelRadial(); return; }
+      if (p.second) {
+        if (now - p.time >= 400 || !dependencies.getRadialConfig().touchTwoFinger) { cancelRadial(); return; }
+        point.up = true;
         if (e.cancelable) e.preventDefault();
-        if (wasInSubring) {
-          if (subIdx >= 0) chooseSub(subIdx);
-          else cancelRadial();
-        } else if (i < 0 && active.touch && Math.hypot(upX - active.origin.x, upY - active.origin.y) < 10) {
-          active.pointerId = null;
-          render();
-        } else if (i < 0) {
-          cancelRadial();
-        } else {
-          chooseMain(i);
-        }
+        e.stopImmediatePropagation();
+        if (!p.up || !p.second.up) return;
+        openRadial((p.x + p.second.x) / 2, (p.y + p.second.y) / 2, null, true, { keepFocus: true, selectionInfo: p.selectionInfo });
+        markConsumed(p.x, p.y, p.second);
+        return;
       }
+      clearHold(); pending = null;
+      if (p.mode !== 'multiTap' || now - p.time >= p.config.tapInterval) { taps = null; return; }
+      if (!taps) taps = { count: 0, x: p.x, y: p.y, frame: p.frame, selectionInfo: p.selectionInfo };
+      taps.count++; taps.time = now;
+      if (taps.count < p.config.tapCount) {
+        holdTimer = setTimeout(() => { taps = null; }, p.config.tapInterval);
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      e.stopImmediatePropagation();
+      openRadial(p.x, p.y, null, true, { keepFocus: true, selectionInfo: p.selectionInfo });
+      markConsumed(p.x, p.y);
+    }
+    surface('pointerup', ({ event: e, x, y }) => {
+      const point = contact(pending, e.pointerId);
+      if (point) {
+        if (pending.touch) finishTap(pending, point, e, x, y);
+        else pending = null;
+        return;
+      }
+      if (!active || active.pointerId !== e.pointerId) return;
+      e.stopImmediatePropagation(); // Activated gestures own this release (including pin-pick listeners).
+      if (e.cancelable) e.preventDefault();
+      active.releaseTouch?.(); active.releaseTouch = null; active.holdTarget = null;
+      const i = active.selected;
+      if (active.enteredSubring) {
+        if (active.subSelected >= 0) chooseSub(active.subSelected);
+        else cancelRadial();
+      } else if (i < 0 && active.touch && Math.hypot(x - active.origin.x, y - active.origin.y) < 10) {
+        active.pointerId = null;
+        render();
+      } else if (i < 0) cancelRadial();
+      else chooseMain(i);
+      markConsumed(x, y);
     }, { capture: true, passive: false });
-    surface('contextmenu', ({ event: e, x, y }) => {
-      if ((pending?.touch && pending.config.touchMode === 'longPress') || active || (consumed && consumed.until > Date.now() && Math.hypot(x - consumed.x, y - consumed.y) < 80)) e.preventDefault();
+    // Never disable native selection or context menus for unrelated controls or floors.
+    for (const type of ['selectstart', 'contextmenu', 'dragstart']) surface(type, ({ event: e, innerTarget, x, y }) => {
+      if (holding(innerTarget) || contains(active?.overlay, innerTarget) || (type === 'contextmenu' && nearConsumed(x, y, 80))) {
+        if (e.cancelable) e.preventDefault();
+      } else if (type === 'dragstart') cancelRadial();
     }, true);
     surface('click', ({ event: e, x, y }) => {
-      if (consumed && consumed.until > Date.now() && Math.hypot(x - consumed.x, y - consumed.y) < 40) { e.preventDefault(); e.stopImmediatePropagation(); consumed = null; }
+      if (e.detail !== 0 && nearConsumed(x, y, 40)) { e.preventDefault(); e.stopImmediatePropagation(); consumed = null; }
     }, true);
     surface('keydown', input => {
       const e = input.event;
+      if (!active && e.key === 'Escape') { cancelRadial(); return; }
       if (active) {
         if (e.key === 'Escape' || e.key === 'Tab') { cancelRadial(); if (e.key === 'Escape') e.preventDefault(); return; }
         if (e.key === 'Backspace') {
@@ -469,15 +577,18 @@ export function createFeature({ dependencies }) {
         e.preventDefault(); openRadial(lastPoint?.x, lastPoint?.y);
       }
     }, true);
-    for (const type of ['pointercancel', 'dragstart']) surface(type, () => { taps = null; duo = null; cancelRadial(); }, true);
-    on(document, 'scroll', () => { taps = null; cancelRadial(); }, true);
+    surface('pointercancel', cancelRadial, true);
+    surface('scroll', ({ frame }) => { if (!frame || frame === pending?.frame || frame === taps?.frame) cancelRadial(); }, true);
     on(document, 'visibilitychange', () => { if (document.hidden) cancelRadial(); });
     // Pressing into a chat card moves focus into its iframe, which blurs the host window mid-gesture.
     on(window, 'blur', () => { if (!dependencies.isChatFrame(document.activeElement)) cancelRadial(); });
     on(window, 'resize', cancelRadial);
-    detach = () => { listeners.forEach(remove => remove()); cancelRadial(); consumed = null; taps = null; detach = null; };
+    detach = () => { listeners.forEach(remove => remove()); cancelRadial(); detach = null; };
     return detach;
   }
-  function destroyRadial() { detach?.(); cancelRadial(); }
-  return { openRadial, cancelRadial, installRadialGestures, destroyRadial };
+  function destroyRadial() {
+    detach?.(); cancelRadial();
+    for (const remove of launchers.values()) remove();
+  }
+  return { bindRadialLauncher, openRadial, cancelRadial, installRadialGestures, destroyRadial };
 }

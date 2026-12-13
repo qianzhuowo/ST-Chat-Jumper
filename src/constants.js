@@ -27,13 +27,9 @@ export const DEFAULT_RANGE_PAGING_MODE = 'expand';
 export const OUTLINE_PAGE_SIZES = [10, 20, 50, 100, 0];
 export const DEFAULT_OUTLINE_PAGE_SIZE = 20;
 
+export const MAX_TOOLBARS = 3;
+
 export const DEFAULT_SETTINGS = {
-    x: null,
-    y: null,
-    rx: null,
-    ry: null,
-    orientation: DEFAULT_ORIENTATION,
-    collapsed: false,
     scale: DEFAULT_SCALE,
     favPanelX: null,
     favPanelY: null,
@@ -96,11 +92,12 @@ export const CONFIGURABLE_BUTTONS = [
     { id: 'currentTail',       label: '对齐到尾部 (L)',     defaultEnabled: true, order: 11 },
     { id: 'quickEdit',         label: '快速编辑 (✏️)',      defaultEnabled: true, order: 12 },
     { id: 'quickDelete',       label: '快速删除 (🗑️)',      defaultEnabled: true, order: 13 },
-    { id: 'pinGroup',          label: '收藏 (📌)',          defaultEnabled: true, order: 14 },
+    { id: 'pinGroup', toolbarOnly: true,          label: '收藏 (📌)',          defaultEnabled: true, order: 14 },
     { id: 'currentFloor',      label: '当前楼层序号 (#)',   defaultEnabled: false, order: 15 },
     { id: 'toggleOutline',     label: '楼层大纲',           defaultEnabled: false, order: 16 },
     // Needs the Swipe Previewer extension (see action-catalog `requires`).
     { id: 'swipePreview',      label: '分支预览 (Swipe Previewer)', defaultEnabled: false, order: 17 },
+    { id: 'openRadial', label: '呼出轮盘', toolbarOnly: true, defaultEnabled: false, order: 18 },
   ];
 
 export const FAVORITES_METADATA_KEY = 'stcjFavorites';
@@ -130,6 +127,7 @@ export const FAVORITES_PREVIEW_MODE_ORDER = [
   ];
 
 export const ICONS = {
+    radial: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6m0 6v6M4.2 7.5l5.2 3m5.2 3 5.2 3m0-9-5.2 3m-5.2 3-5.2 3"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
     minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
     horizontal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 8 3 12 7 16"></polyline><polyline points="17 8 21 12 17 16"></polyline><line x1="21" y1="12" x2="3" y2="12"></line></svg>',
@@ -175,25 +173,4 @@ export const QUICK_EDIT = {
     EDIT_TEXTAREA_SELECTOR: '#curEditTextarea',
     SCROLL_INTO_VIEW_OFFSET: 120,
     EDITOR_SCROLL_ALIGNMENT_RATIO: 0.5,
-  };
-
-export const BUTTON_DOM_MAP = {
-    toggleCollapse:    '.stcj-btn[data-action="toggleCollapse"]',
-    recent3:           '.stcj-btn[data-action="recent3"]',
-    recent2:           '.stcj-btn[data-action="recent2"]',
-    recent1:           '.stcj-btn[data-action="recent1"]',
-    quickPage:         '.stcj-btn[data-action="quickPage"]',
-    quickPageLeft:     '.stcj-btn[data-action="quickPageLeft"]',
-    showRange:         '.stcj-btn[data-action="showRange"]',
-    toggleOrientation: '.stcj-btn[data-action="toggleOrientation"]',
-    prev:              '.stcj-btn[data-action="prev"]',
-    next:              '.stcj-btn[data-action="next"]',
-    currentHead:       '.stcj-btn[data-action="currentHead"]',
-    currentTail:       '.stcj-btn[data-action="currentTail"]',
-    quickEdit:         '.stcj-btn[data-action="quickEdit"]',
-    quickDelete:       '.stcj-btn[data-action="quickDelete"]',
-    pinGroup:          '.stcj-pin-group',
-    currentFloor:      '.stcj-btn[data-action="currentFloor"]',
-    toggleOutline:     '.stcj-btn[data-action="toggleOutline"]',
-    swipePreview:      '.stcj-btn[data-action="swipePreview"]',
   };

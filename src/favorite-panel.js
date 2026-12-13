@@ -145,13 +145,7 @@ export function createFeature({ state, dependencies }) {
     return root?.querySelector?.('.stcj-fav-panel') || null;
   }
 
-  function getRootViewportScale(root) {
-    if (!root) return 1;
-    const rect = root.getBoundingClientRect?.();
-    const width = root.offsetWidth || 0;
-    if (rect?.width && width > 0) {
-      return Math.max(0.01, rect.width / width);
-    }
+  function getRootViewportScale() {
     return dependencies.normalizeRootScale(state.layout.settings.scale);
   }
 
@@ -170,7 +164,7 @@ export function createFeature({ state, dependencies }) {
   }
 
   function getFavoritePanelCssSizeLimits(root) {
-    const scale = getRootViewportScale(root);
+    const scale = getRootViewportScale();
     const maxWByViewport = Math.max(constants.FAV_PANEL_MIN_W, (window.innerWidth - 16) / scale);
     const maxHByViewport = Math.max(constants.FAV_PANEL_MIN_H, (window.innerHeight - 16) / scale);
     return {
@@ -190,11 +184,11 @@ export function createFeature({ state, dependencies }) {
 
     const clampedLeft = dependencies.clamp(Number(viewportLeft) || 0, margin, margin + maxLeft);
     const clampedTop = dependencies.clamp(Number(viewportTop) || 0, margin, margin + maxTop);
-    const rootRect = root.getBoundingClientRect();
-    const rootScale = getRootViewportScale(root);
+    const rootRect = panel.parentElement.getBoundingClientRect();
+    const rootScale = getRootViewportScale();
 
     panel.dataset.positionMode = 'custom';
-    root.dataset.favPanelDefaultSide = 'custom';
+    panel.parentElement.dataset.favPanelDefaultSide = 'custom';
     // 自定义尺寸模式下宽度由用户控制，不回写锁定宽度
     if (panel.dataset.sizeMode !== 'custom') {
       panel.style.width = `${Math.round(lockedWidth / rootScale)}px`;
@@ -228,8 +222,8 @@ export function createFeature({ state, dependencies }) {
     panel.style.bottom = '';
 
     let side = 'bottom';
-    if (state.layout.settings.orientation === 'vertical') {
-      const rootRect = root.getBoundingClientRect();
+    if (panel.parentElement.classList.contains('stcj-vertical')) {
+      const rootRect = panel.parentElement.getBoundingClientRect();
       const { width } = getFavoritePanelViewportMetrics(panel);
       const gap = 10;
       const leftSpace = Math.max(0, rootRect.left - gap);
@@ -239,7 +233,7 @@ export function createFeature({ state, dependencies }) {
       else side = rightSpace > leftSpace ? 'right' : 'left';
     }
 
-    root.dataset.favPanelDefaultSide = side;
+    panel.parentElement.dataset.favPanelDefaultSide = side;
   }
 
   function applyFavoritePanelPosition(root, opts = {}) {
@@ -378,7 +372,7 @@ export function createFeature({ state, dependencies }) {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       const rect = panel.getBoundingClientRect();
-      const rootScale = getRootViewportScale(root);
+      const rootScale = getRootViewportScale();
       const startW = rect.width / rootScale;
       const startH = rect.height / rootScale;
       resizeState = {
@@ -410,7 +404,7 @@ export function createFeature({ state, dependencies }) {
       resizeState.moved = true;
 
       const { maxW, maxH } = getFavoritePanelCssSizeLimits(root);
-      const scale = resizeState.rootScale || getRootViewportScale(root);
+      const scale = resizeState.rootScale || getRootViewportScale();
       const w = dependencies.clamp(resizeState.startW + dx / scale, constants.FAV_PANEL_MIN_W, maxW);
       const h = dependencies.clamp(resizeState.startH + dy / scale, constants.FAV_PANEL_MIN_H, maxH);
       panel.style.width = `${Math.round(w)}px`;
@@ -435,8 +429,12 @@ export function createFeature({ state, dependencies }) {
   }
 
   function updateFavoritesUI(root) {
-    const managerBtn = root.querySelector('.stcj-btn.stcj-favorites-manager');
-    if (managerBtn) managerBtn.setAttribute('data-count', String(state.favorites.favoriteItems.length));
+    for (const btn of root.querySelectorAll('.stcj-btn.stcj-favorites-manager')) {
+      btn.dataset.count = String(state.favorites.favoriteItems.length);
+    }
+    for (const btn of root.querySelectorAll('.stcj-btn.stcj-pin')) {
+      btn.classList.toggle('stcj-pin-active', state.favorites.pinMode);
+    }
 
     root.classList.toggle('stcj-fav-open', state.favorites.favPanelOpen);
     dependencies.updateFavPanelToggleButton(root);

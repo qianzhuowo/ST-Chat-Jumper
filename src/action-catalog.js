@@ -1,4 +1,4 @@
-import { ICONS } from './constants.js';
+import { ICONS, MAX_TOOLBARS } from './constants.js';
 
 // Single source of truth for plugin actions shared by the floating toolbar and the
 // radial menu. Add a new feature action here once: the shortcut registry, radial
@@ -27,14 +27,23 @@ export const ACTION_CATALOG = Object.freeze([
   // `requires` names a host extension the action drives; the toolbar settings and radial
   // picker only offer it while that extension is available (action-registry checks it).
   { id: 'swipePreview', label: '分支预览 (Swipe Previewer)', icon: 'layers', requires: 'swipePreviewer' },
-  { id: 'toggleCollapse', label: '收起/展开', icon: 'minus' },
-  { id: 'toggleOrientation', label: '横/竖布局切换', icon: 'horizontal' },
+  { id: 'toggleCollapse', defaultTarget: 0, label: '收起/展开', icon: 'minus' },
+  { id: 'toggleOrientation', defaultTarget: 0, label: '横/竖布局切换', icon: 'horizontal' },
   { id: 'togglePin', label: '点选收藏', icon: 'pin' },
   { id: 'toggleFavPanel', label: '最近收藏', icon: 'note', run: 'openFavoritesManager' },
   { id: 'openFavoritesManager', label: '收藏管理', icon: 'folder' },
   // Radial-only: calls the same service as the settings「一键隐藏悬浮条」button.
-  { id: 'toggleToolbar', label: '隐藏/显示悬浮条', icon: 'eyeOff', service: 'toggleGlobalHide' },
+  { id: 'toggleToolbar', label: '隐藏/显示悬浮条', icon: 'eyeOff', defaultTarget: 'all' },
 ]);
+
+// Targets use the same zero-based indexes as the live bars. Never clamp to the
+// current device's count: another device may have more bars enabled.
+export function toolbarTarget(ref) {
+  const fallback = ref?.type === 'plugin' ? findCatalogAction(ref.id)?.defaultTarget : undefined;
+  if (fallback === undefined) return undefined;
+  const target = ref.target;
+  return target === 'all' || (Number.isInteger(target) && target >= 0 && target < MAX_TOOLBARS) ? target : fallback;
+}
 
 // Action kinds a radial cell can hold. Future kinds (host commands, character
 // actions, ...) are added here; the inspector title and type picker read this map.

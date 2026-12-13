@@ -15,14 +15,15 @@ export const requiredServices = [
   "setFavPanelOpen",
   "shiftFloorRange",
   "showFloorRange",
+  "toggleToolbarVisibility",
   "toggleCollapse",
   "toggleOrientation",
-  "togglePinMode",
-  "toggleOutline"
+  "toggleOutline",
+  "togglePinMode"
 ];
 
 export function createFeature({ state, dependencies }) {
-  async function handleAction(action) {
+  async function handleAction(action, { index = 0, selectionInfo } = {}) {
     const lastId = dependencies.getLastMessageId();
 
     switch (action) {
@@ -38,9 +39,12 @@ export function createFeature({ state, dependencies }) {
       case 'quickPageLeft':
         return dependencies.quickFlipLatestMessagePage('left');
 
+      case 'toggleToolbar':
+        return dependencies.toggleToolbarVisibility(index);
+
       // 收起/展开
       case 'toggleCollapse':
-        dependencies.toggleCollapse();
+        dependencies.toggleCollapse(index);
         return;
 
       // 楼层区间显示 / 恢复默认
@@ -57,12 +61,12 @@ export function createFeature({ state, dependencies }) {
 
       // 布局切换
       case 'toggleOrientation':
-        dependencies.toggleOrientation();
+        dependencies.toggleOrientation(index);
         return;
 
       // 收藏：打开面板并进入点选
       case 'togglePin':
-        dependencies.togglePinMode();
+        dependencies.togglePinMode(index);
         return;
 
       case 'openFavoritesManager':
@@ -71,7 +75,7 @@ export function createFeature({ state, dependencies }) {
 
       // 最近收藏：展开/收起
       case 'toggleFavPanel':
-        dependencies.setFavPanelOpen(!state.favorites.favPanelOpen);
+        dependencies.setFavPanelOpen(!state.favorites.favPanelOpen, index);
         return;
 
       // 上一楼/下一楼：跳到“头部”
@@ -101,14 +105,14 @@ export function createFeature({ state, dependencies }) {
 
       // Swipe Previewer 联动：选中楼层或当前楼层的分支预览
       case 'swipePreview':
-        dependencies.openSwipePreviewer();
+        dependencies.openSwipePreviewer(selectionInfo);
         return;
 
       // ✏️ 快速编辑（选中内容可高亮定位）
       case 'quickEdit':
-        return dependencies.handleQuickEditAction();
+        return dependencies.handleQuickEditAction(selectionInfo);
       case 'quickDelete':
-        return dependencies.requestNativeMessageDelete();
+        return dependencies.requestNativeMessageDelete(selectionInfo);
 
       default:
         return;

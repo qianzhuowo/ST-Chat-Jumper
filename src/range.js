@@ -35,6 +35,10 @@ export function createFeature({ state, dependencies }) {
   }
 
   function updateRangeButtons(root) {
+    for (const bar of root.querySelectorAll('.stcj-bar')) updateBarRange(bar);
+  }
+
+  function updateBarRange(root) {
     const rangeBtn = root.querySelector('.stcj-btn[data-action="showRange"]');
     const resetBtn = root.querySelector('.stcj-btn[data-action="resetRange"]');
     const editBtn = root.querySelector('.stcj-range-chip-main[data-action="editRange"]');

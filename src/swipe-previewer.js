@@ -12,12 +12,12 @@ export function createFeature({ dependencies }) {
   }
 
   // Same target rule as quick edit: the floor holding the selected text, else the current floor.
-  function openSwipePreviewer() {
+  function openSwipePreviewer(selectionInfo = dependencies.getSelectionInfo()) {
     if (!isSwipePreviewerAvailable()) {
       dependencies.toastWarn('未检测到已启用的 Swipe Previewer 扩展。');
       return false;
     }
-    const mesId = dependencies.getSelectionInfo()?.mesId ?? dependencies.getAnchorMesId();
+    const mesId = selectionInfo?.mesId ?? dependencies.getAnchorMesId();
     const button = dependencies.getMessageElement(mesId)?.querySelector(PREVIEW_BUTTON);
     if (!button) {
       dependencies.toastWarn(`第 ${mesId} 楼暂无分支预览按钮，请稍后重试。`);

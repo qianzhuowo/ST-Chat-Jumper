@@ -7,11 +7,12 @@ export function createState() {
     layout: {
       settings: null,
       isDragging: false,
-      dragPointerId: null,
-      dragStart: { x: 0, y: 0, left: 0, top: 0 },
       suppressButtonActionUntil: 0,
       resizeRaf: null,
-      globalHidden: false,
+      hiddenBars: [],
+      get globalHidden() {
+        return this.hiddenBars.slice(0, this.settings.toolbarCount).every(Boolean);
+      },
       detachFloorIndicator: null
     },
     favorites: {

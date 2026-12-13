@@ -2,7 +2,8 @@ import { PRIMARY_COUNTS, selectedChild, archivedChildren, ownChild, addChild, re
 import { bindCanvasSwap } from './radial-canvas-edit.js';
 import { resolveWheelAppearance, createSectorIcon } from './radial-view.js';
 import { defaultRadialAppearance, normalizeRadialAppearance, normalizeRadialConfig, RADIAL_CONFIG_VERSION, RADIAL_THEMES } from './radial-config.js';
-import { ACTION_TYPES, actionTypeOf, actionTypeLabel } from './action-catalog.js';
+import { MAX_TOOLBARS } from './constants.js';
+import { toolbarTarget, ACTION_TYPES, actionTypeOf, actionTypeLabel } from './action-catalog.js';
 import { getUserIcons, iconLabel, normalizeUserIcon } from './icon-library.js';
 import { iconUsage, migrateInlinePaths, newIconId, stripIconFromLibrary } from './icon-store.js';
 import { SCHEME_LIMIT, newSchemeId, readSchemeImport, mergeSchemeLibrary, schemeExport } from './scheme-store.js';
@@ -27,6 +28,10 @@ export function createFeature({ dependencies }) {
     destroyRadialSettings();
     const config = dependencies.getRadialConfig();
     const dialog = container.closest('dialog');
+    let activePage = null, mounted = true;
+    const visible = id => mounted && activePage === id;
+    let themeSelect;
+
     let menuId = 'main', slotIndex = -1, subMenuId = null, subSlotIndex = -1;
     let pendingCount = null;
     let previewZoom = 100, clipboardSlot = null, centerSelected = false;
@@ -38,6 +43,7 @@ export function createFeature({ dependencies }) {
     function syncPanelThemeUI() {
       if (!dialog) return;
       dialog.dataset.panelTheme = config.panelTheme;
+      if (themeSelect) themeSelect.value = config.panelTheme;
       dialog.querySelectorAll('[data-panel-theme-btn]').forEach(btn => {
         const active = btn.dataset.panelThemeBtn === config.panelTheme;
         btn.classList.toggle('is-active', active);
@@ -46,7 +52,7 @@ export function createFeature({ dependencies }) {
     }
     syncPanelThemeUI();
     dialog?.querySelectorAll('[data-panel-theme-btn]').forEach(btn => {
-      btn.addEventListener('click', () => { config.panelTheme = btn.dataset.panelThemeBtn; syncPanelThemeUI(); save('已切换控制台窗口主题'); renderAppearance(); });
+      btn.addEventListener('click', () => { config.panelTheme = btn.dataset.panelThemeBtn; syncPanelThemeUI(); save('已切换控制台窗口主题', { preview: false }); });
     });
 
     function recordSnapshot(reason) {
@@ -76,20 +82,20 @@ export function createFeature({ dependencies }) {
       historyStack.push({ menus: copy(config.menus), appearance: copy(config.appearance), radius: config.radius, menuId, slotIndex, subMenuId, subSlotIndex, reason: next.reason });
       applyHistoryEntry(next, `已重做：${next.reason || '修改'}`);
     }
-    // Live sliders fire many saves per frame; the canvas previews (full view rebuilds) are coalesced
-    // to at most one per animation frame. Persistence stays synchronous so callers read normalized values.
-    // Leading edge renders at once (discrete edits stay synchronous); further saves within the same
-    // frame mark the preview dirty and are rendered once on the trailing edge.
-    let previewFrame = 0, previewDirty = false;
-    function schedulePreviews() {
-      if (previewFrame) { previewDirty = true; return; }
-      renderPreviews();
-      const raf = window.requestAnimationFrame?.bind(window);
-      if (raf) previewFrame = raf(() => { previewFrame = 0; if (previewDirty) { previewDirty = false; schedulePreviews(); } });
+    // Only live edits need frame coalescing. Selection and keyboard moves must stay synchronous.
+    let previewFrame = 0, revision = 0;
+    function cancelPendingPreview() {
+      if (previewFrame) window.cancelAnimationFrame?.(previewFrame);
+      previewFrame = 0;
     }
-    function save(message) {
+    function save(message, { preview = true, live = false } = {}) {
+      revision++;
       dependencies.cancelRadial(); dependencies.saveRadialConfig(config);
-      status.textContent = message || '已保存 · 预览不会执行动作'; schedulePreviews();
+      status.textContent = message || '已保存 · 预览不会执行动作';
+      if (!preview || !(visible('appearance') || visible('actions'))) return;
+      if (live && window.requestAnimationFrame) {
+        if (!previewFrame) previewFrame = window.requestAnimationFrame(() => { previewFrame = 0; renderPreviews(); });
+      } else renderPreviews();
     }
     function page(id, title, subtitle) {
       const section = element('section', 'stcj-settings-page'); section.dataset.stcjPage = id; section.hidden = true; section.id = `stcj-page-${id}`;
@@ -212,15 +218,15 @@ export function createFeature({ dependencies }) {
     }
     function setEditorPref(key, value, message) {
       config.editorPrefs = { ...config.editorPrefs, [key]: value };
-      save(message); renderPreviews();
+      save(message);
     }
-    function preview(parent) {
+    function preview(parent, pageId) {
       const box = card(parent, '实时动作画布', '从北向开始顺时针。点击格子编辑；拖到任意另一格交换，子格也能和父格互换（只换内容，二级关联留在原方位）。Alt + 方向键在同一层交换；Esc 取消拖拽。预览时不会执行动作。');
       box.classList.add('stcj-preview-card');
       const canvasToolbar = element('div', 'stcj-canvas-toolbar');
-      const zoomOutBtn = button(canvasToolbar, '−', () => { previewZoom = Math.max(75, previewZoom - 10); renderPreviews(); }, 'stcj-canvas-tool-btn'); zoomOutBtn.setAttribute('aria-label', '缩小预览');
-      const zoomResetBtn = button(canvasToolbar, '100%', () => { previewZoom = 100; renderPreviews(); }, 'stcj-canvas-zoom-label'); zoomResetBtn.setAttribute('aria-label', '重置预览缩放');
-      const zoomInBtn = button(canvasToolbar, '+', () => { previewZoom = Math.min(130, previewZoom + 10); renderPreviews(); }, 'stcj-canvas-tool-btn'); zoomInBtn.setAttribute('aria-label', '放大预览');
+      const zoomOutBtn = button(canvasToolbar, '−', () => { previewZoom = Math.max(75, previewZoom - 10); fitPreviews(); }, 'stcj-canvas-tool-btn'); zoomOutBtn.setAttribute('aria-label', '缩小预览');
+      const zoomResetBtn = button(canvasToolbar, '100%', () => { previewZoom = 100; fitPreviews(); }, 'stcj-canvas-zoom-label'); zoomResetBtn.setAttribute('aria-label', '重置预览缩放');
+      const zoomInBtn = button(canvasToolbar, '+', () => { previewZoom = Math.min(130, previewZoom + 10); fitPreviews(); }, 'stcj-canvas-tool-btn'); zoomInBtn.setAttribute('aria-label', '放大预览');
       const modeBar = element('div', 'stcj-canvas-modes');
       const linkBtn = button(modeBar, '', () => setEditorPref('linkChildren', !config.editorPrefs.linkChildren, config.editorPrefs.linkChildren ? '一二级链接已关闭：交换父格时二级留在原方位' : '一二级链接已开启：交换父格时二级一起移动'), 'stcj-canvas-mode-btn');
       linkBtn.title = '开启：交换一级格子时连同二级一起换位\n关闭：只交换一级格子自身内容，二级留在原方位';
@@ -233,21 +239,29 @@ export function createFeature({ dependencies }) {
       const canvas = element('div', 'stcj-preview-canvas stcj-edit-canvas'); canvas.append(canvasToolbar); box.append(canvas);
       const indicator = element('div', 'stcj-canvas-indicator'); box.append(indicator);
       const caption = element('p', 'stcj-preview-caption'); box.append(caption);
-      previews.push({ canvas, toolbar: canvasToolbar, caption, indicator, zoomResetBtn, linkBtn, viewBtns, dispose: null });
+      previews.push({ pageId, canvas, toolbar: canvasToolbar, caption, indicator, zoomResetBtn, linkBtn, viewBtns, dispose: null });
     }
+    // Resize and zoom change only the transform. Do not rebuild SVGs or rebind drag listeners.
+    function fitPreview(p) {
+      if (!p.wheel || !visible(p.pageId)) return;
+      const available = Math.min(p.canvas.clientWidth || 330, p.canvas.clientHeight || 315) - 24;
+      const fit = Math.max(40, Math.min(available / 3.2, p.radius));
+      const scale = Math.max(32, fit * previewZoom / 100) / p.radius;
+      p.wheel.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(4)})`;
+      p.zoomResetBtn.textContent = `${previewZoom}%`;
+    }
+    function fitPreviews() { previews.forEach(fitPreview); }
     function renderPreviews() {
+      cancelPendingPreview();
+      if (!visible('actions') && !visible('appearance')) return;
       const main = mainMenu(), sub = activeSubmenu(), mainA = appearance(main);
       for (const p of previews) {
-        p.dispose?.(); p.zoomResetBtn.textContent = `${previewZoom}%`;
+        if (!visible(p.pageId)) continue;
+        p.dispose?.();
         const { linkChildren, canvasView } = config.editorPrefs, cascadeView = canvasView === 'cascade';
         if (p.linkBtn) { p.linkBtn.textContent = `🔗 一二级链接：${linkChildren ? '开启' : '关闭'}`; p.linkBtn.setAttribute('aria-pressed', String(linkChildren)); p.linkBtn.classList.toggle('is-active', linkChildren); }
         p.viewBtns?.forEach(b => { const on = b.dataset.canvasView === canvasView; b.classList.toggle('is-active', on); b.setAttribute('aria-checked', String(on)); });
-        const available = Math.min(p.canvas.clientWidth || 330, p.canvas.clientHeight || 315) - 24;
-        // The wheel is built at its real runtime size and scaled as a whole, so text and icons keep
-        // the exact proportions of the live wheel. Fit the two-ring footprint (≈ 3.1R) first, then zoom.
         const radius = config.radius * mainA.scale / 100;
-        const fit = Math.max(40, Math.min(available / 3.2, radius));
-        const scale = Math.max(32, fit * previewZoom / 100) / radius;
         const view = dependencies.createRadialView({
           menu: main, appearance: resolveWheelAppearance(config, main, radius), radius,
           selected: slotIndex, submenu: !cascadeView && sub?.items.length ? sub : null,
@@ -260,7 +274,9 @@ export function createFeature({ dependencies }) {
           // Clicking the centre selects it so its icon is edited here like any sector.
           onCenter: () => { centerSelected = true; slotIndex = -1; subSlotIndex = -1; menuId = 'main'; pendingCount = null; renderEditor(); renderAppearance(); renderPreviews(); },
         });
-        Object.assign(view.element.style, { position: 'absolute', left: '50%', top: '50%', transform: `translate(-50%, -50%) scale(${scale.toFixed(4)})` });
+        Object.assign(view.element.style, { position: 'absolute', left: '50%', top: '50%' });
+        p.wheel = view.element; p.radius = radius;
+        fitPreview(p);
         p.canvas.replaceChildren(view.element, ...(p.toolbar ? [p.toolbar] : []));
         const centerNode = view.element.querySelector('.stcj-radial-center');
         if (centerNode) { centerNode.classList.toggle('is-selected', centerSelected); centerNode.title = '点击编辑中心核图标'; }
@@ -278,61 +294,73 @@ export function createFeature({ dependencies }) {
 
     const triggerPage = page('triggers', '触发与安全', '保留原生操作，把快捷动作放在手边。鼠标与触屏均需明确开启。');
     const triggerFields = [];
+    function syncTriggers() {
+      triggerFields.forEach(([input, key]) => {
+        if (input.type === 'checkbox') input.checked = config[key]; else input.value = config[key];
+      });
+    }
     function trigger(parent, label, key, options = {}) {
       const input = field(parent, label, { type: typeof config[key] === 'boolean' ? 'checkbox' : typeof config[key] === 'number' ? 'number' : 'text', ...options, value: config[key], onChange: v => {
-        config[key] = v; save(); config[key] = dependencies.getRadialConfig()[key];
+        config[key] = v; save(undefined, { preview: false }); config[key] = dependencies.getRadialConfig()[key];
       } });
       triggerFields.push([input, key]); return input;
     }
-    const sharedCard = card(triggerPage, '启用与通用', '轮盘与悬浮条独立使用。普通输入控件和弹窗不接管；Esc、失焦、滚动或聊天切换安全取消。');
-    trigger(sharedCard, '启用快捷轮盘', 'enabled', { hint: '默认关闭；电脑与手机方案共用此开关。' });
-    for (const [label, key, min, max, proOnly] of [['中心取消死区 · px', 'deadZone', 16, 60, false], ['外甩取消距离 · px', 'cancelDistance', 160, 500, false], ['子轮盘悬停 · ms', 'submenuDelay', 200, 1500, true]]) trigger(sharedCard, label, key, { min, max, proOnly });
+    function buildTriggers() {
+      const sharedCard = card(triggerPage, '启用与通用', '轮盘与悬浮条独立使用。普通输入控件和弹窗不接管；Esc、失焦、滚动或聊天切换安全取消。');
+      trigger(sharedCard, '启用快捷轮盘', 'enabled', { hint: '默认关闭；电脑与手机方案共用此开关。' });
+      for (const [label, key, min, max, proOnly] of [['中心取消死区 · px', 'deadZone', 16, 60, false], ['外甩取消距离 · px', 'cancelDistance', 160, 500, false], ['子轮盘悬停 · ms', 'submenuDelay', 200, 1500, true]]) trigger(sharedCard, label, key, { min, max, proOnly });
 
-    // PC and mobile profiles: mouse/keyboard events always use the PC side, touch events the mobile side.
-    const deviceBar = element('div', 'stcj-device-tabs'); deviceBar.setAttribute('role', 'tablist'); deviceBar.setAttribute('aria-label', '触发方案');
-    triggerPage.append(deviceBar);
-    const devicePanels = {};
-    const coarse = !!window.matchMedia?.('(pointer: coarse)').matches;
-    function showDevice(id) {
-      for (const [key, panel] of Object.entries(devicePanels)) panel.hidden = key !== id;
-      deviceBar.querySelectorAll('[data-device-tab]').forEach(b => { const on = b.dataset.deviceTab === id; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+      // PC and mobile profiles: mouse/keyboard events always use the PC side, touch events the mobile side.
+      const deviceBar = element('div', 'stcj-device-tabs'); deviceBar.setAttribute('role', 'tablist'); deviceBar.setAttribute('aria-label', '触发方案');
+      triggerPage.append(deviceBar);
+      const devicePanels = {};
+      const coarse = !!window.matchMedia?.('(pointer: coarse)').matches;
+      function showDevice(id) {
+        for (const [key, panel] of Object.entries(devicePanels)) panel.hidden = key !== id;
+        deviceBar.querySelectorAll('[data-device-tab]').forEach(b => { const on = b.dataset.deviceTab === id; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+      }
+      for (const [id, text] of [['pc', '电脑 · 鼠标 / 键盘'], ['mobile', '手机 · 触屏']]) {
+        const tab = button(deviceBar, text, () => showDevice(id), 'stcj-device-tab');
+        tab.dataset.deviceTab = id; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-label', id === 'pc' ? '电脑触发方案' : '手机触发方案');
+        tab.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const next = id === 'pc' ? 'mobile' : 'pc'; showDevice(next); deviceBar.querySelector(`[data-device-tab="${next}"]`)?.focus(); } });
+        const panel = element('div', 'stcj-device-panel'); panel.dataset.devicePanel = id; panel.setAttribute('role', 'tabpanel');
+        devicePanels[id] = panel; triggerPage.append(panel);
+      }
+      devicePanels.pc.append(element('p', 'stcj-device-lead', '电脑：按住修饰键 + 鼠标键拖动越过阈值，滑向扇区松手执行；快捷键随时呼出。两者都不会误选文字，因此也可在消息编辑框中使用。'));
+      devicePanels.mobile.append(element('p', 'stcj-device-lead', '先开启「启用快捷轮盘」，再到「悬浮条与导航」添加「呼出轮盘」按钮。选中文字后点它，或用双指轻点（默认开启），无需长按。编辑框内的长按留给系统选字。'));
+
+      const keyCard = card(devicePanels.pc, '快捷键', '默认 Alt + Shift + J，在轮盘可用区域或编辑框中按下即在鼠标位置打开。');
+      trigger(keyCard, '启用快捷键', 'keyboardEnabled');
+      const mods = [['alt', 'Alt'], ['ctrl', 'Ctrl'], ['shift', 'Shift'], ['altShift', 'Alt + Shift'], ['ctrlShift', 'Ctrl + Shift']];
+      trigger(keyCard, '快捷键修饰键', 'keyModifier', { choices: mods, hint: '避开浏览器常用单修饰键快捷键；额外修饰键会被精确拒绝。' });
+      const keyInput = trigger(keyCard, '快捷键字母 / 数字', 'key', { type: 'text', hint: '建议使用不被浏览器占用的字母。' }); keyInput.maxLength = 1; keyInput.pattern = '[a-zA-Z0-9]';
+      const mouseCard = card(devicePanels.pc, '鼠标手势', '普通右键未拖动时不屏蔽原生菜单。');
+      trigger(mouseCard, '鼠标拖动呼出', 'mouseEnabled');
+      trigger(mouseCard, '触发按键', 'mouseButton', { choices: [['2', '右键'], ['1', '中键'], ['3', '侧键 1'], ['4', '侧键 2']] });
+      trigger(mouseCard, '鼠标修饰键', 'modifier', { choices: [...mods, ['none', '无（谨慎使用）']] });
+      trigger(mouseCard, '拖动阈值 · px', 'threshold', { min: 8, max: 100, proOnly: true });
+      trigger(mouseCard, '鼠标作用区域', 'mouseScope', { choices: [['chat', '仅聊天区域'], ['page', '页面非交互区域']] });
+      const pcEditCard = card(devicePanels.pc, '编辑框中', '「快速编辑」等动作常在打开的编辑框里使用；鼠标手势与快捷键不会与选字冲突。');
+      trigger(pcEditCard, '在消息编辑框中可呼出', 'pcEditor', { hint: '仅酒馆的消息编辑框；呼出后焦点与光标保留，执行前交还编辑框。' });
+      trigger(pcEditCard, '在底部发送框中可呼出', 'pcComposer', { hint: '默认关闭，避免与发送框的右键菜单习惯冲突。', proOnly: true });
+
+      const touchCard = card(devicePanels.mobile, '触屏手势', '长按原地松手后也可点选；浏览器 pointercancel 会取消，不强行锁住页面。');
+      trigger(touchCard, '单指触发', 'touchMode', { choices: [['off', '关闭'], ['longPress', '长按'], ['multiTap', '连击']] });
+      for (const [label, key, min, max, proOnly] of [['长按延时 · ms', 'longPress', 300, 1500, true], ['连击次数', 'tapCount', 2, 4, true], ['连击间隔 · ms', 'tapInterval', 150, 700, true]]) trigger(touchCard, label, key, { min, max, proOnly });
+      trigger(touchCard, '触屏作用区域', 'touchScope', { choices: [['chat', '仅聊天区域'], ['page', '页面非交互区域']] });
+      const touchEditCard = card(devicePanels.mobile, '双指手势', '双指轻点不依赖单指触发开关，也可以在消息编辑框中使用。');
+      trigger(touchEditCard, '双指轻点呼出', 'touchTwoFinger', { hint: '两指同时轻触后抬起即打开，编辑框内外都可用，尽量保留输入焦点；单指选字仍交给系统。双指拖动或缩放不会触发。' });
+      showDevice(coarse ? 'mobile' : 'pc');
     }
-    for (const [id, text] of [['pc', '🖥 电脑 · 鼠标 / 键盘'], ['mobile', '📱 手机 · 触屏']]) {
-      const tab = button(deviceBar, text, () => showDevice(id), 'stcj-device-tab');
-      tab.dataset.deviceTab = id; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-label', id === 'pc' ? '电脑触发方案' : '手机触发方案');
-      tab.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const next = id === 'pc' ? 'mobile' : 'pc'; showDevice(next); deviceBar.querySelector(`[data-device-tab="${next}"]`)?.focus(); } });
-      const panel = element('div', 'stcj-device-panel'); panel.dataset.devicePanel = id; panel.setAttribute('role', 'tabpanel');
-      devicePanels[id] = panel; triggerPage.append(panel);
-    }
-    devicePanels.pc.append(element('p', 'stcj-device-lead', '电脑：按住修饰键 + 鼠标键拖动越过阈值，滑向扇区松手执行；快捷键随时呼出。两者都不会误选文字，因此也可在消息编辑框中使用。'));
-    devicePanels.mobile.append(element('p', 'stcj-device-lead', '手机：在聊天区长按或连击呼出，未激活前的移动让给滚动。编辑框内的长按始终留给系统选字，编辑时用双指轻点呼出。'));
-
-    const keyCard = card(devicePanels.pc, '快捷键', '默认 Alt + Shift + J，在轮盘可用区域或编辑框中按下即在鼠标位置打开。');
-    trigger(keyCard, '启用快捷键', 'keyboardEnabled');
-    const mods = [['alt', 'Alt'], ['ctrl', 'Ctrl'], ['shift', 'Shift'], ['altShift', 'Alt + Shift'], ['ctrlShift', 'Ctrl + Shift']];
-    trigger(keyCard, '快捷键修饰键', 'keyModifier', { choices: mods, hint: '避开浏览器常用单修饰键快捷键；额外修饰键会被精确拒绝。' });
-    const keyInput = trigger(keyCard, '快捷键字母 / 数字', 'key', { type: 'text', hint: '建议使用不被浏览器占用的字母。' }); keyInput.maxLength = 1; keyInput.pattern = '[a-zA-Z0-9]';
-    const mouseCard = card(devicePanels.pc, '鼠标手势', '普通右键未拖动时不屏蔽原生菜单。');
-    trigger(mouseCard, '鼠标拖动呼出', 'mouseEnabled');
-    trigger(mouseCard, '触发按键', 'mouseButton', { choices: [['2', '右键'], ['1', '中键'], ['3', '侧键 1'], ['4', '侧键 2']] });
-    trigger(mouseCard, '鼠标修饰键', 'modifier', { choices: [...mods, ['none', '无（谨慎使用）']] });
-    trigger(mouseCard, '拖动阈值 · px', 'threshold', { min: 8, max: 100, proOnly: true });
-    trigger(mouseCard, '鼠标作用区域', 'mouseScope', { choices: [['chat', '仅聊天区域'], ['page', '页面非交互区域']] });
-    const pcEditCard = card(devicePanels.pc, '编辑框中', '「快速编辑」等动作常在打开的编辑框里使用；鼠标手势与快捷键不会与选字冲突。');
-    trigger(pcEditCard, '在消息编辑框中可呼出', 'pcEditor', { hint: '仅酒馆的消息编辑框；呼出后焦点与光标保留，执行前交还编辑框。' });
-    trigger(pcEditCard, '在底部发送框中可呼出', 'pcComposer', { hint: '默认关闭，避免与发送框的右键菜单习惯冲突。', proOnly: true });
-
-    const touchCard = card(devicePanels.mobile, '触屏手势', '长按原地松手后也可点选；浏览器 pointercancel 会取消，不强行锁住页面。');
-    trigger(touchCard, '触屏触发', 'touchMode', { choices: [['off', '关闭'], ['longPress', '长按'], ['multiTap', '连击']] });
-    for (const [label, key, min, max, proOnly] of [['长按延时 · ms', 'longPress', 300, 1500, true], ['连击次数', 'tapCount', 2, 4, true], ['连击间隔 · ms', 'tapInterval', 150, 700, true]]) trigger(touchCard, label, key, { min, max, proOnly });
-    trigger(touchCard, '触屏作用区域', 'touchScope', { choices: [['chat', '仅聊天区域'], ['page', '页面非交互区域']] });
-    const touchEditCard = card(devicePanels.mobile, '编辑框中', '无法区分「长按选字」与「长按呼出」，所以编辑框内改用双指轻点。');
-    trigger(touchEditCard, '双指轻点呼出', 'touchTwoFinger', { hint: '两指同时轻触后抬起即打开，编辑框内外都可用，输入法不收起；选字只用单指，不冲突。双指拖动或缩放不会触发。' });
-    showDevice(coarse ? 'mobile' : 'pc');
     const appearancePage = page('appearance', '外观与形态', '分区圆环、中心核与选中高亮统一预览。一二级轮盘可以同步，也可以拥有独立风格。');
-    const appearanceLayout = element('div', 'stcj-config-layout'); appearancePage.append(appearanceLayout);
-    const appearanceControls = element('div', 'stcj-config-controls'); appearanceLayout.append(appearanceControls); preview(appearanceLayout);
+    let appearanceControls;
     function renderAppearance() {
+      if (!visible('appearance')) return;
+      if (!appearanceControls) {
+        const layout = element('div', 'stcj-config-layout'); appearancePage.append(layout);
+        appearanceControls = element('div', 'stcj-config-controls'); layout.append(appearanceControls);
+        preview(layout, 'appearance');
+      }
       appearanceControls.replaceChildren(); let menu = currentMenu();
       const appearanceParentIndex = slotIndex;
       let target;
@@ -347,7 +375,7 @@ export function createFeature({ dependencies }) {
         return true;
       }
       const scope = card(appearanceControls, '轮盘外观作用域'); menuPicker(scope, '外观编辑轮盘');
-      field(scope, '设置窗口主题', { choices: [['host', '跟随酒馆'], ['light', '清亮浅色'], ['dark', '柔和深色']], value: config.panelTheme, onChange: v => { config.panelTheme = v; syncPanelThemeUI(); save(); } });
+      themeSelect = field(scope, '设置窗口主题', { choices: [['host', '跟随酒馆'], ['light', '清亮浅色'], ['dark', '柔和深色']], value: config.panelTheme, onChange: v => { config.panelTheme = v; syncPanelThemeUI(); save(undefined, { preview: false }); } });
       if (menu.id !== 'main') {
         field(scope, '独立二级外观', { type: 'checkbox', value: !!menu.appearance, hint: '关闭时实时继承主轮盘。', onChange: v => { if (!beginAppearanceEdit('切换独立二级外观')) return; menu.appearance = v ? copy(config.appearance) : null; save(); renderAppearance(); renderEditor(); } });
         button(scope, '同步主轮盘外观', () => { if (!beginAppearanceEdit('同步主轮盘外观')) return; menu.appearance = copy(config.appearance); save(); renderAppearance(); renderEditor(); });
@@ -374,7 +402,8 @@ export function createFeature({ dependencies }) {
       function styleField(parent, title, key, options = {}) {
         return field(parent, title, { ...options, disabled, value: a[key], onChange: (v, input) => {
           if (!target || !beginAppearanceEdit('修改轮盘外观')) return; target[key] = v; Object.assign(target, normalizeRadialAppearance(target));
-          if (input.type !== 'checkbox') input.value = target[key]; save();
+          if (input.type !== 'checkbox') input.value = target[key];
+          save(undefined, { live: true });
         } });
       }
       // Native colour inputs only take #rrggbb, so alpha is a separate 0–100% slider (#rrggbbaa).
@@ -392,7 +421,7 @@ export function createFeature({ dependencies }) {
           if (!target || !beginAppearanceEdit('修改轮盘颜色')) return;
           const pct = Number(alphaInput.value); output.textContent = `${pct}%`;
           target[key] = pct >= 100 ? colorInput.value : colorInput.value + Math.round(pct / 100 * 255).toString(16).padStart(2, '0');
-          Object.assign(target, normalizeRadialAppearance(target)); save();
+          Object.assign(target, normalizeRadialAppearance(target)); save(undefined, { live: true });
         };
         colorInput.addEventListener('input', commit); alphaInput.addEventListener('input', commit);
         control.append(colorInput, alphaInput, output); row.append(control); parent.append(row);
@@ -406,7 +435,7 @@ export function createFeature({ dependencies }) {
       styleField(palette, '轮盘形态', 'shape', { choices: [['ring', '分区圆环'], ['petals', '疏朗花瓣'], ['solid', '连续圆环']] });
       for (const [title, key] of [['扇区底色', 'surface'], ['选中填色', 'highlight'], ['高亮描边', 'accent'], ['扇区边框', 'border'], ['文字颜色', 'text'], ['中心核颜色', 'center']]) colorField(palette, title, key);
       const geometry = card(appearanceControls, '几何与文字');
-      field(geometry, '基础半径 · px', { type: 'range', value: config.radius, min: 80, max: 200, live: true, onChange: v => { config.radius = v; config.cancelDistance = Math.max(config.cancelDistance, v + 40); save(); } });
+      field(geometry, '基础半径 · px', { type: 'range', value: config.radius, min: 80, max: 200, live: true, onChange: v => { config.radius = v; config.cancelDistance = Math.max(config.cancelDistance, v + 40); save(undefined, { live: true }); } });
       for (const [title, key, min, max, proOnly] of [['独立尺寸 · %', 'scale', 70, 130, false], ['中心留白 · %', 'innerRatio', 25, 65, true], ['扇区间隙 · °', 'gap', 0, 16, true], ['扇区边缘平滑倒角 · px', 'corner', 0, 16, false], ['起始旋转 · °', 'rotation', -180, 180, true], ['文字大小 · px', 'fontSize', 10, 20, false], ['背景不透明度 · %', 'opacity', 45, 100, true], ['选中光晕 · px', 'glow', 0, 30, true]]) {
         if (menu.id !== 'main' && ['rotation', 'scale', 'innerRatio'].includes(key)) continue;
         styleField(geometry, title, key, { type: 'range', min, max, live: true, proOnly });
@@ -415,9 +444,7 @@ export function createFeature({ dependencies }) {
     }
 
     const actionPage = page('actions', '扇区与动作', '先在画布选择一级格子，再配置动作或添加属于它的二级动作。');
-    const actionLayout = element('div', 'stcj-config-layout stcj-actions-layout'); actionPage.append(actionLayout);
-    preview(actionLayout);
-    const editor = element('div', 'stcj-config-controls'); actionLayout.append(editor);
+    let editor;
     // Actions whose host extension is missing are not offered (a saved cell keeps its reference).
     // Read per render: host extensions may finish loading after this dialog is mounted.
     const availableActions = () => dependencies.listShortcutActions().filter(action => dependencies.isShortcutActionAvailable(action));
@@ -432,6 +459,12 @@ export function createFeature({ dependencies }) {
       button(box, '取消选择', () => { centerSelected = false; renderEditor(); renderPreviews(); });
     }
     function renderEditor() {
+      if (!visible('actions')) return;
+      if (!editor) {
+        const layout = element('div', 'stcj-config-layout stcj-actions-layout'); actionPage.append(layout);
+        preview(layout, 'actions');
+        editor = element('div', 'stcj-config-controls'); layout.append(editor);
+      }
       editor.replaceChildren();
       if (slotIndex >= mainMenu().items.length) slotIndex = -1;
       const sub = activeSubmenu();
@@ -492,6 +525,14 @@ export function createFeature({ dependencies }) {
             const next = actions.find(a => a.type === type && a.id === selected.action.id);
             if (next && (!selected.label || selected.label === '未设置' || selected.label === previous?.label)) selected.label = next.label;
           }) });
+          const target = toolbarTarget(item.action);
+          if (target !== undefined) field(inspector, '作用对象', {
+            value: target,
+            choices: [...Array.from({ length: MAX_TOOLBARS }, (_, i) => [String(i), '第 ' + (i + 1) + ' 条']), ['all', '所有条']],
+            onChange: v => mutateSelected('修改悬浮条作用对象', cell => {
+              cell.action.target = v === 'all' ? v : Number(v);
+            }),
+          });
         }
         if (item.submenu) inspector.append(element('p', 'stcj-settings-note', item.action ? '此父格点击 / 松开 / Enter 执行自身动作；悬停或外滑展开二级，Shift+Enter 键盘进入二级。' : '该一级格子打开二级动作；也可为它设置自身动作。点击外侧子格编辑其动作。'));
       }
@@ -514,109 +555,112 @@ export function createFeature({ dependencies }) {
     }
 
     const schemePage = page('schemes', '方案与备份', '动作和外观分开保存、分开应用。方案存放在酒馆用户目录 user/files/stcj-radial-schemes.json，随 ST / TT 数据一起备份。');
-    // Two independent kinds of saved schemes, both kept in the scheme library file.
-    const schemeKinds = {
-      actions: { title: '动作方案', save: '保存当前扇区为动作方案', empty: '还没有动作方案。保存后可随时把全部一二级扇区换成这一套。', fallback: '我的动作',
-        describe: s => `${s.menus.length} 个轮盘 · ${s.menus.find(m => m.id === 'main')?.items.length || 0} 个主扇区`,
-        snapshot: name => ({ label: name, menus: copy(config.menus) }),
-        apply: s => { recordSnapshot(`应用动作方案：${s.label}`); config.menus = copy(s.menus); undo.clear(); menuId = 'main'; subMenuId = config.menus.find(m => m.id !== 'main')?.id || null; slotIndex = 0; subSlotIndex = -1; save(`已应用动作方案「${s.label}」，外观与触发不变`); renderEditor(); } },
-      appearances: { title: '外观方案', save: '保存当前外观为外观方案', empty: '还没有外观方案。保存后可随时把配色、形态和尺寸换成这一套。', fallback: '我的外观',
-        describe: s => `${RADIAL_THEMES[s.appearance.theme]?.label || s.appearance.theme} · ${s.radius}px`,
-        snapshot: name => ({ label: name, appearance: copy(config.appearance), radius: config.radius }),
-        apply: s => { recordSnapshot(`应用外观方案：${s.label}`); config.appearance = copy(s.appearance); config.radius = s.radius; config.cancelDistance = Math.max(config.cancelDistance, config.radius + 40); save(`已应用外观方案「${s.label}」，扇区与触发不变`); renderAppearance(); } },
-    };
-    const schemeLists = {};
-    function updateLibrary(mutate, message) {
-      const library = dependencies.getSchemeLibrary(); mutate(library);
-      return dependencies.saveSchemeLibrary(library).then(() => { if (message) status.textContent = message; }, error => { status.textContent = `方案未保存：${error.message || error}`; });
-    }
-    for (const [kind, meta] of Object.entries(schemeKinds)) {
-      const box = card(schemePage, meta.title, `最多 ${SCHEME_LIMIT} 套。名称可直接在列表里修改。`);
-      let name = meta.fallback; const nameInput = field(box, '新方案名称', { value: name, onChange: v => { name = v || meta.fallback; } });
-      const list = element('div', 'stcj-scheme-list'); box.append(list);
-      const add = button(box, meta.save, () => updateLibrary(lib => { if (lib[kind].length < SCHEME_LIMIT) lib[kind].push({ id: newSchemeId(kind === 'actions' ? 'a' : 'p', lib[kind]), ...meta.snapshot(name) }); }, `已保存${meta.title}「${name}」`));
-      schemeLists[kind] = { list, add, nameInput };
-    }
-    function renderSchemes() {
-      const library = dependencies.getSchemeLibrary(), state = dependencies.schemeLibraryStatus();
+    function buildSchemes() {
+      // Two independent kinds of saved schemes, both kept in the scheme library file.
+      const schemeKinds = {
+        actions: { title: '动作方案', save: '保存当前扇区为动作方案', empty: '还没有动作方案。保存后可随时把全部一二级扇区换成这一套。', fallback: '我的动作',
+          describe: s => `${s.menus.length} 个轮盘 · ${s.menus.find(m => m.id === 'main')?.items.length || 0} 个主扇区`,
+          snapshot: name => ({ label: name, menus: copy(config.menus) }),
+          apply: s => { recordSnapshot(`应用动作方案：${s.label}`); config.menus = copy(s.menus); undo.clear(); menuId = 'main'; subMenuId = config.menus.find(m => m.id !== 'main')?.id || null; slotIndex = 0; subSlotIndex = -1; save(`已应用动作方案「${s.label}」，外观与触发不变`); renderEditor(); } },
+        appearances: { title: '外观方案', save: '保存当前外观为外观方案', empty: '还没有外观方案。保存后可随时把配色、形态和尺寸换成这一套。', fallback: '我的外观',
+          describe: s => `${RADIAL_THEMES[s.appearance.theme]?.label || s.appearance.theme} · ${s.radius}px`,
+          snapshot: name => ({ label: name, appearance: copy(config.appearance), radius: config.radius }),
+          apply: s => { recordSnapshot(`应用外观方案：${s.label}`); config.appearance = copy(s.appearance); config.radius = s.radius; config.cancelDistance = Math.max(config.cancelDistance, config.radius + 40); save(`已应用外观方案「${s.label}」，扇区与触发不变`); renderAppearance(); } },
+      };
+      const schemeLists = {};
+      function updateLibrary(mutate, message) {
+        const library = dependencies.getSchemeLibrary(); mutate(library);
+        return dependencies.saveSchemeLibrary(library).then(() => { if (message) status.textContent = message; }, error => { status.textContent = `方案未保存：${error.message || error}`; });
+      }
       for (const [kind, meta] of Object.entries(schemeKinds)) {
-        const { list, add } = schemeLists[kind], items = library[kind];
-        list.replaceChildren(); add.disabled = !state.loaded || items.length >= SCHEME_LIMIT;
-        if (!state.loaded) { list.append(element('p', 'stcj-settings-note', state.error ? `方案文件不可用：${state.error}` : '正在读取方案文件…')); continue; }
-        if (!items.length) list.append(element('p', 'stcj-settings-note', meta.empty));
-        for (const scheme of items) {
-          const row = element('div', 'stcj-scheme-row');
-          const title = element('input', 'stcj-scheme-name'); title.value = scheme.label; title.maxLength = 40; title.setAttribute('aria-label', `${meta.title}名称`);
-          title.addEventListener('change', () => { const v = title.value.trim().slice(0, 40); if (!v || v === scheme.label) { title.value = scheme.label; return; } updateLibrary(lib => { const s = lib[kind].find(x => x.id === scheme.id); if (s) s.label = v; }, '已重命名'); });
-          row.append(title, element('small', '', meta.describe(scheme)));
-          button(row, '应用', () => meta.apply(scheme));
-          button(row, '导出', () => exportSchemes({ actions: kind === 'actions' ? [scheme] : [], appearances: kind === 'appearances' ? [scheme] : [] }, `stcj-${kind === 'actions' ? 'action' : 'appearance'}-${scheme.label}`));
-          button(row, '删除', () => updateLibrary(lib => { lib[kind] = lib[kind].filter(s => s.id !== scheme.id); }, `已删除「${scheme.label}」`));
-          list.append(row);
+        const box = card(schemePage, meta.title, `最多 ${SCHEME_LIMIT} 套。名称可直接在列表里修改。`);
+        let name = meta.fallback; const nameInput = field(box, '新方案名称', { value: name, onChange: v => { name = v || meta.fallback; } });
+        const list = element('div', 'stcj-scheme-list'); box.append(list);
+        const add = button(box, meta.save, () => updateLibrary(lib => { if (lib[kind].length < SCHEME_LIMIT) lib[kind].push({ id: newSchemeId(kind === 'actions' ? 'a' : 'p', lib[kind]), ...meta.snapshot(name) }); }, `已保存${meta.title}「${name}」`));
+        schemeLists[kind] = { list, add, nameInput };
+      }
+      function renderSchemes() {
+        const library = dependencies.getSchemeLibrary(), state = dependencies.schemeLibraryStatus();
+        for (const [kind, meta] of Object.entries(schemeKinds)) {
+          const { list, add } = schemeLists[kind], items = library[kind];
+          list.replaceChildren(); add.disabled = !state.loaded || items.length >= SCHEME_LIMIT;
+          if (!state.loaded) { list.append(element('p', 'stcj-settings-note', state.error ? `方案文件不可用：${state.error}` : '正在读取方案文件…')); continue; }
+          if (!items.length) list.append(element('p', 'stcj-settings-note', meta.empty));
+          for (const scheme of items) {
+            const row = element('div', 'stcj-scheme-row');
+            const title = element('input', 'stcj-scheme-name'); title.value = scheme.label; title.maxLength = 40; title.setAttribute('aria-label', `${meta.title}名称`);
+            title.addEventListener('change', () => { const v = title.value.trim().slice(0, 40); if (!v || v === scheme.label) { title.value = scheme.label; return; } updateLibrary(lib => { const s = lib[kind].find(x => x.id === scheme.id); if (s) s.label = v; }, '已重命名'); });
+            row.append(title, element('small', '', meta.describe(scheme)));
+            button(row, '应用', () => meta.apply(scheme));
+            button(row, '导出', () => exportSchemes({ actions: kind === 'actions' ? [scheme] : [], appearances: kind === 'appearances' ? [scheme] : [] }, `stcj-${kind === 'actions' ? 'action' : 'appearance'}-${scheme.label}`));
+            button(row, '删除', () => updateLibrary(lib => { lib[kind] = lib[kind].filter(s => s.id !== scheme.id); }, `已删除「${scheme.label}」`));
+            list.append(row);
+          }
         }
       }
-    }
 
-    const transfer = card(schemePage, '导入导出方案', '方案文件可在设备之间共享；导出时附带用到的自定义图标。导入只会追加，同名方案自动改名，不覆盖现有方案。');
-    const schemeJson = element('textarea', 'stcj-config-json'); schemeJson.rows = 6; schemeJson.spellcheck = false; schemeJson.setAttribute('aria-label', '方案 JSON'); schemeJson.placeholder = '导出的方案 JSON 会出现在这里；也可以粘贴后点「从文本导入」。';
-    const transferTools = element('div', 'stcj-editor-tools');
-    const filePicker = element('input'); filePicker.type = 'file'; filePicker.accept = '.json,application/json'; filePicker.hidden = true;
-    transfer.append(schemeJson, transferTools, filePicker);
-    // Bundle only the custom icons the exported data references, so exports stay self-contained.
-    function bundledIcons(raw) { const used = new Set(); visitIconRefs(raw, ref => { if (ref.get()?.startsWith('user:')) used.add(ref.get()); }); return getUserIcons().filter(i => used.has(`user:${i.id}`)); }
-    function exportSchemes(library, fileName) {
-      const data = schemeExport(library, []); data.icons = bundledIcons(data);
-      const text = JSON.stringify(data, null, 2); schemeJson.value = text;
-      try {
-        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-        const link = element('a'); link.href = url; link.download = `${fileName.replace(/[\\/:*?"<>|]+/g, '_')}.json`; document.body.append(link); link.click(); link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = '已导出方案文件；JSON 同时显示在文本框中，可直接复制';
-      } catch { status.textContent = '已生成方案 JSON，请从文本框复制'; }
-    }
-    function importSchemes(text) {
-      try {
-        if (text.length > 2000000) throw new Error('文件超过 200 万字符上限');
-        const raw = JSON.parse(text);
-        const iconNote = mergeImportedIcons(raw);
-        const { library, added, skipped } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), readSchemeImport(raw));
-        if (!added) throw new Error(skipped ? `方案已达 ${SCHEME_LIMIT} 套上限` : '文件中没有可导入的方案');
-        dependencies.saveSchemeLibrary(library).then(() => { status.textContent = `已导入 ${added} 套方案${skipped ? `，${skipped} 套因数量上限跳过` : ''}${iconNote}`; }, error => { status.textContent = `方案未保存：${error.message || error}`; });
-      } catch (error) { status.textContent = `未导入：${error.message}`; }
-    }
-    button(transferTools, '导出全部方案', () => exportSchemes(dependencies.getSchemeLibrary(), 'stcj-radial-schemes'));
-    button(transferTools, '从文件导入', () => filePicker.click());
-    button(transferTools, '从文本导入', () => importSchemes(schemeJson.value));
-    filePicker.addEventListener('change', async () => { const file = filePicker.files?.[0]; filePicker.value = ''; if (file) importSchemes(await file.text()); });
+      const transfer = card(schemePage, '导入导出方案', '方案文件可在设备之间共享；导出时附带用到的自定义图标。导入只会追加，同名方案自动改名，不覆盖现有方案。');
+      const schemeJson = element('textarea', 'stcj-config-json'); schemeJson.rows = 6; schemeJson.spellcheck = false; schemeJson.setAttribute('aria-label', '方案 JSON'); schemeJson.placeholder = '导出的方案 JSON 会出现在这里；也可以粘贴后点「从文本导入」。';
+      const transferTools = element('div', 'stcj-editor-tools');
+      const filePicker = element('input'); filePicker.type = 'file'; filePicker.accept = '.json,application/json'; filePicker.hidden = true;
+      transfer.append(schemeJson, transferTools, filePicker);
+      // Bundle only the custom icons the exported data references, so exports stay self-contained.
+      function bundledIcons(raw) { const used = new Set(); visitIconRefs(raw, ref => { if (ref.get()?.startsWith('user:')) used.add(ref.get()); }); return getUserIcons().filter(i => used.has(`user:${i.id}`)); }
+      function exportSchemes(library, fileName) {
+        const data = schemeExport(library, []); data.icons = bundledIcons(data);
+        const text = JSON.stringify(data, null, 2); schemeJson.value = text;
+        try {
+          const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+          const link = element('a'); link.href = url; link.download = `${fileName.replace(/[\\/:*?"<>|]+/g, '_')}.json`; document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          status.textContent = '已导出方案文件；JSON 同时显示在文本框中，可直接复制';
+        } catch { status.textContent = '已生成方案 JSON，请从文本框复制'; }
+      }
+      function importSchemes(text) {
+        try {
+          if (text.length > 2000000) throw new Error('文件超过 200 万字符上限');
+          const raw = JSON.parse(text);
+          const iconNote = mergeImportedIcons(raw);
+          const { library, added, skipped } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), readSchemeImport(raw));
+          if (!added) throw new Error(skipped ? `方案已达 ${SCHEME_LIMIT} 套上限` : '文件中没有可导入的方案');
+          dependencies.saveSchemeLibrary(library).then(() => { status.textContent = `已导入 ${added} 套方案${skipped ? `，${skipped} 套因数量上限跳过` : ''}${iconNote}`; }, error => { status.textContent = `方案未保存：${error.message || error}`; });
+        } catch (error) { status.textContent = `未导入：${error.message}`; }
+      }
+      button(transferTools, '导出全部方案', () => exportSchemes(dependencies.getSchemeLibrary(), 'stcj-radial-schemes'));
+      button(transferTools, '从文件导入', () => filePicker.click());
+      button(transferTools, '从文本导入', () => importSchemes(schemeJson.value));
+      filePicker.addEventListener('change', async () => { const file = filePicker.files?.[0]; filePicker.value = ''; if (file) importSchemes(await file.text()); });
 
-    const backup = card(schemePage, '当前配置 JSON', '仅包含本插件当前轮盘配置（不含已保存方案），不包含聊天、API 或宿主设置。文本不会作为代码运行。');
-    const json = element('textarea', 'stcj-config-json'); json.rows = 8; json.setAttribute('aria-label', '轮盘配置 JSON'); json.spellcheck = false; backup.append(json);
-    const backupTools = element('div', 'stcj-editor-tools'); backup.append(backupTools);
-    button(backupTools, '生成可复制 JSON', () => {
-      const out = normalizeRadialConfig(config); delete out.schemes;
-      const bundled = bundledIcons(out); if (bundled.length) out.customIcons = bundled;
-      json.value = JSON.stringify(out, null, 2); json.focus(); json.select();
-    });
-    let includeTriggers = false; field(backup, '导入时包含触发设置', { type: 'checkbox', value: false, hint: '默认保留现有启用状态、快捷键、鼠标和触屏设置。', onChange: v => { includeTriggers = v; } });
-    button(backupTools, '导入 JSON', () => {
-      try {
-        if (json.value.length > 1000000) throw new Error('配置超过100万字符上限');
-        const raw = JSON.parse(json.value);
-        if (!raw || !Array.isArray(raw.menus) || raw.version !== RADIAL_CONFIG_VERSION) throw new Error('仅支持 v4 轮盘配置；旧版本配置已停用');
-        const iconNote = mergeImportedIcons(raw);
-        const next = normalizeRadialConfig(raw);
-        for (const key of includeTriggers ? Object.keys(next).filter(k => k !== 'schemes') : ['menus', 'appearance', 'radius', 'panelTheme']) config[key] = next[key];
-        config.cancelDistance = Math.max(config.cancelDistance, config.radius + 40); undo.clear(); menuId = 'main';
-        subMenuId = config.menus.find(m => m.id !== 'main')?.id || null; slotIndex = 0; subSlotIndex = 0;
-        triggerFields.forEach(([input, key]) => { if (input.type === 'checkbox') input.checked = config[key]; else input.value = config[key]; });
-        syncPanelThemeUI(); save(`配置已校验并导入${iconNote}`); renderEditor(); renderAppearance();
-        // Old full backups may still carry combined schemes: they join the scheme library instead.
-        if (Array.isArray(raw.schemes) && raw.schemes.length) {
-          const { library, added } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), readSchemeImport({ schemes: raw.schemes }));
-          if (added) dependencies.saveSchemeLibrary(library).then(() => { status.textContent = `配置已导入；旧备份中的方案已拆分加入方案库（${added} 套）`; }, () => {});
-        }
-      } catch (error) { status.textContent = `未导入：${error.message}`; }
-    });
+      const backup = card(schemePage, '当前配置 JSON', '仅包含本插件当前轮盘配置（不含已保存方案），不包含聊天、API 或宿主设置。文本不会作为代码运行。');
+      const json = element('textarea', 'stcj-config-json'); json.rows = 8; json.setAttribute('aria-label', '轮盘配置 JSON'); json.spellcheck = false; backup.append(json);
+      const backupTools = element('div', 'stcj-editor-tools'); backup.append(backupTools);
+      button(backupTools, '生成可复制 JSON', () => {
+        const out = normalizeRadialConfig(config); delete out.schemes;
+        const bundled = bundledIcons(out); if (bundled.length) out.customIcons = bundled;
+        json.value = JSON.stringify(out, null, 2); json.focus(); json.select();
+      });
+      let includeTriggers = false; field(backup, '导入时包含触发设置', { type: 'checkbox', value: false, hint: '默认保留现有启用状态、快捷键、鼠标和触屏设置。', onChange: v => { includeTriggers = v; } });
+      button(backupTools, '导入 JSON', () => {
+        try {
+          if (json.value.length > 1000000) throw new Error('配置超过100万字符上限');
+          const raw = JSON.parse(json.value);
+          if (!raw || !Array.isArray(raw.menus) || raw.version !== RADIAL_CONFIG_VERSION) throw new Error('仅支持 v4 轮盘配置；旧版本配置已停用');
+          const iconNote = mergeImportedIcons(raw);
+          const next = normalizeRadialConfig(raw);
+          for (const key of includeTriggers ? Object.keys(next).filter(k => k !== 'schemes') : ['menus', 'appearance', 'radius', 'panelTheme']) config[key] = next[key];
+          config.cancelDistance = Math.max(config.cancelDistance, config.radius + 40); undo.clear(); menuId = 'main';
+          subMenuId = config.menus.find(m => m.id !== 'main')?.id || null; slotIndex = 0; subSlotIndex = 0;
+          syncTriggers();
+          syncPanelThemeUI(); save(`配置已校验并导入${iconNote}`); renderEditor(); renderAppearance();
+          // Old full backups may still carry combined schemes: they join the scheme library instead.
+          if (Array.isArray(raw.schemes) && raw.schemes.length) {
+            const { library, added } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), readSchemeImport({ schemes: raw.schemes }));
+            if (added) dependencies.saveSchemeLibrary(library).then(() => { status.textContent = `配置已导入；旧备份中的方案已拆分加入方案库（${added} 套）`; }, () => {});
+          }
+        } catch (error) { status.textContent = `未导入：${error.message}`; }
+      });
+      return renderSchemes;
+    }
     // Every icon reference an import/export payload can carry: live menus, legacy combined schemes,
     // action/appearance schemes and the centre icon.
     function visitIconRefs(raw, visit) {
@@ -649,37 +693,68 @@ export function createFeature({ dependencies }) {
       return `；正在保存 ${added} 个自定义图标`;
     }
     const about = page('about', '关于与设计致谢', '独立浏览器实现 · 无构建依赖 · 与 SillyTavern / TauriTavern 共用服务架构。');
-    const credits = card(about, '设计参考与许可边界', '设置分区、交互画布和环形扇区设计参考 StarPie；代码、几何渲染、样式和符号由本插件独立编写。');
-    credits.append(element('p', '', 'StarPie © 2026 StarPie Contributors，维护者 SoftBlack42。参考版本 LICENSE 实为 “MIT License (with Non-Commercial Restriction)”，不是标准 MIT。本插件未复制或分发其代码、图片、声音、字体或商标图形，不将其许可表述为本插件许可。'));
-    for (const [name, href] of [['StarPie 设计来源', 'https://github.com/SoftBlack42/StarPie'], ['本插件源码与许可证', 'https://github.com/qianzhuowo/ST-Chat-Jumper']]) { const link = element('a', '', name); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; credits.append(link, document.createTextNode(' · ')); }
-    card(about, '动作扩展', '目前仅内置插件动作。酒馆操作、角色卡及自定义命令保留注册接口，不提供虚假的未实现功能，也不执行配置中的任意脚本。');
-    const favorites = card(about, '收藏预览兼容设置');
-    field(favorites, '收藏预览方式', { value: dependencies.loadFavoritesPreviewMode(), choices: [['swipe_default', '默认预览'], ['swipe_html', 'HTML 预览'], ['star_main', '主界面预览']], onChange: v => dependencies.saveFavoritesPreviewMode(v) });
+    function buildAbout() {
+      const credits = card(about, '设计参考与许可边界', '设置分区、交互画布和环形扇区设计参考 StarPie；代码、几何渲染、样式和符号由本插件独立编写。');
+      credits.append(element('p', '', 'StarPie © 2026 StarPie Contributors，维护者 SoftBlack42。参考版本 LICENSE 实为 “MIT License (with Non-Commercial Restriction)”，不是标准 MIT。本插件未复制或分发其代码、图片、声音、字体或商标图形，不将其许可表述为本插件许可。'));
+      for (const [name, href] of [['StarPie 设计来源', 'https://github.com/SoftBlack42/StarPie'], ['本插件源码与许可证', 'https://github.com/qianzhuowo/ST-Chat-Jumper']]) { const link = element('a', '', name); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; credits.append(link, document.createTextNode(' · ')); }
+      card(about, '动作扩展', '目前仅内置插件动作。酒馆操作、角色卡及自定义命令保留注册接口，不提供虚假的未实现功能，也不执行配置中的任意脚本。');
+      const favorites = card(about, '收藏预览兼容设置');
+      field(favorites, '收藏预览方式', { value: dependencies.loadFavoritesPreviewMode(), choices: [['swipe_default', '默认预览'], ['swipe_html', 'HTML 预览'], ['star_main', '主界面预览']], onChange: v => dependencies.saveFavoritesPreviewMode(v) });
+    }
     if (!status.parentNode) container.append(status);
-    renderEditor(); renderAppearance(); renderSchemes(); renderPreviews();
-    const observer = window.ResizeObserver ? new ResizeObserver(() => schedulePreviews()) : null;
-    previews.forEach(p => observer?.observe(p.canvas));
+    const observer = window.ResizeObserver ? new ResizeObserver(fitPreviews) : null;
+    let refreshSchemes, librariesLoaded = false;
     // Custom icons live in user/files/stcj-icon-library.json; load it, then move legacy inline paths there once.
-    let mounted = true;
     const offIcons = dependencies.onIconLibraryChange?.(() => { if (mounted) { renderPreviews(); renderEditor(); } });
     // Saved schemes live in user/files/stcj-radial-schemes.json; the first load also migrates legacy combined schemes.
-    const offSchemes = dependencies.onSchemeLibraryChange(() => { if (mounted) renderSchemes(); });
-    void dependencies.loadSchemeLibrary();
-    void (dependencies.loadIconLibrary?.() || Promise.resolve()).then(async () => {
-      if (!mounted) return;
-      const state = dependencies.iconLibraryStatus?.() || { error: '' };
-      if (state.error) { status.textContent = `自定义图标文件不可用：${state.error}；格子暂用默认图标`; return; }
-      const draft = { menus: copy(config.menus), schemes: copy(config.schemes) };
-      const { icons, moved } = migrateInlinePaths(draft, getUserIcons());
-      if (!moved) return;
-      try {
-        await dependencies.saveIconLibrary(icons);
+    const offSchemes = dependencies.onSchemeLibraryChange(() => { if (visible('schemes')) refreshSchemes?.(); });
+    function loadLibraries() {
+      if (librariesLoaded) return;
+      librariesLoaded = true;
+      void dependencies.loadSchemeLibrary();
+      void (dependencies.loadIconLibrary?.() || Promise.resolve()).then(async () => {
         if (!mounted) return;
-        config.menus = draft.menus; config.schemes = draft.schemes;
-        save(`已把 ${moved} 个内嵌图标迁移到独立图标文件`); renderEditor();
-      } catch (error) { status.textContent = `内嵌图标暂未迁移：${error.message || error}；原图标照常显示`; }
-    });
-    detachObserver = () => { mounted = false; if (previewFrame) window.cancelAnimationFrame?.(previewFrame); previewFrame = 0; offIcons?.(); offSchemes(); observer?.disconnect(); previews.forEach(p => p.dispose?.()); };
+        const state = dependencies.iconLibraryStatus?.() || { error: '' };
+        if (state.error) { status.textContent = `自定义图标文件不可用：${state.error}；格子暂用默认图标`; return; }
+        const initialRevision = revision;
+        const draft = { menus: copy(config.menus), schemes: copy(config.schemes) };
+        const { icons, moved } = migrateInlinePaths(draft, getUserIcons());
+        if (!moved) return;
+        try {
+          await dependencies.saveIconLibrary(icons);
+          // A late icon-file write must not replace newer edits or an imported scheme.
+          if (!mounted || initialRevision !== revision) return;
+          config.menus = draft.menus; config.schemes = draft.schemes;
+          save(`已把 ${moved} 个内嵌图标迁移到独立图标文件`); renderEditor();
+        } catch (error) { status.textContent = `内嵌图标暂未迁移：${error.message || error}；原图标照常显示`; }
+      });
+    }
+    function pausePreviews() {
+      cancelPendingPreview();
+      observer?.disconnect();
+      previews.forEach(p => { p.dispose?.(); p.dispose = null; });
+    }
+    function activate(id) {
+      if (!mounted) return;
+      pausePreviews();
+      activePage = id;
+      if (visible('triggers')) {
+        if (!triggerFields.length) buildTriggers();
+        else syncTriggers();
+      }
+      if (visible('about') && !about.querySelector('.stcj-config-card')) buildAbout();
+      if (visible('schemes')) {
+        refreshSchemes ??= buildSchemes();
+        refreshSchemes();
+      }
+      if (visible('actions') || visible('appearance')) {
+        renderEditor(); renderAppearance(); renderPreviews();
+        previews.forEach(p => { if (visible(p.pageId)) observer?.observe(p.canvas); });
+      }
+      if (visible('actions') || visible('appearance') || visible('schemes')) loadLibraries();
+    }
+    detachObserver = () => { mounted = false; pausePreviews(); offIcons?.(); offSchemes(); };
+    return activate;
   }
   return { mountRadialSettings, destroyRadialSettings };
 }

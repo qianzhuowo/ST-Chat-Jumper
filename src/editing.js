@@ -44,17 +44,13 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  function getQuickEditButton(root) {
-    return root?.querySelector?.('.stcj-btn[data-action="quickEdit"]') || null;
-  }
-
   function updateQuickEditButton(root) {
-    const btn = getQuickEditButton(root);
-    if (!btn) return;
     const editing = isElementVisible(document.querySelector(constants.QUICK_EDIT.EDIT_TEXTAREA_SELECTOR));
-    dependencies.setIcon(btn, editing ? 'check' : 'pencil');
-    btn.classList.toggle('stcj-editing', editing);
-    btn.title = editing ? '保存编辑（完成）' : '快速编辑：选中文字可高亮定位；无选中则编辑当前楼层';
+    for (const btn of root.querySelectorAll('.stcj-btn[data-action="quickEdit"]')) {
+      dependencies.setIcon(btn, editing ? 'check' : 'pencil');
+      btn.classList.toggle('stcj-editing', editing);
+      btn.title = editing ? '保存编辑（完成）' : '快速编辑：选中文字可高亮定位；无选中则编辑当前楼层';
+    }
   }
 
   function getMessageTextContainer(mesEl) {
@@ -241,7 +237,7 @@ export function createFeature({ state, dependencies }) {
       if (!state.editing.quickEditState) return;
 
       const root = document.getElementById(constants.ROOT_ID);
-      if (root && root.contains(target)) return;
+      if (root?.contains(target) || target.closest?.('#stcj-radial')) return;
 
       const mesEl = document.querySelector(`#chat .mes[mesid="${state.editing.quickEditState.mesId}"]`);
       if (mesEl && mesEl.contains(target)) return;
@@ -258,7 +254,7 @@ export function createFeature({ state, dependencies }) {
     state.editing.quickEditState.detachOutside = dependencies.listenChatSurface('pointerdown', onPointerDown, true);
   }
 
-  async function quickEditOpen() {
+  async function quickEditOpen(capturedSelection) {
     if (state.editing.quickEditBusy) return false;
     state.editing.quickEditBusy = true;
     try {
@@ -273,7 +269,8 @@ export function createFeature({ state, dependencies }) {
       const winPos = dependencies.captureWindowScroll();
 
       // 1) 优先：选中的消息
-      const selectionInfo = dependencies.getSelectionInfo();
+      const chatId = dependencies.getCurrentChatId();
+      const selectionInfo = capturedSelection === undefined ? dependencies.getSelectionInfo() : capturedSelection;
       const targetMesId = selectionInfo?.mesId ?? dependencies.getAnchorMesId();
 
       if (targetMesId == null) {
@@ -293,12 +290,13 @@ export function createFeature({ state, dependencies }) {
       // 3) 记录选中上下文（用于 textarea 内高亮定位）
       let selectionCtx = null;
       if (selectionInfo?.mesId === targetMesId) selectionCtx = selectionInfo.selectionCtx;
-      if (!selectionCtx) {
+      if (!selectionCtx && capturedSelection === undefined) {
         const textContainer = getMessageTextContainer(mesEl);
         selectionCtx = textContainer ? dependencies.getSelectionContextInElement(textContainer, { win: window, doc: document }) : null;
       }
 
       // 4) 先点击编辑，让酒馆把 textarea 真正挂到当前楼层上
+      if (chatId !== dependencies.getCurrentChatId()) return false;
       if (!await openMessageEdit(targetMesId)) {
         dependencies.toastWarn('无法打开该楼层的编辑器。');
         return false;
@@ -401,16 +399,15 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  async function handleQuickEditAction() {
+  async function handleQuickEditAction(selectionInfo) {
     // 二段式：未在编辑 -> 打开；已在编辑 -> 保存
     if (getCurrentEditTextarea()) {
       return quickEditSave();
     }
-    return quickEditOpen();
+    return quickEditOpen(selectionInfo);
   }
 
-  function getSelectedMessageIdForDelete() {
-    const selection = dependencies.getSelectionInfo();
+  function getSelectedMessageIdForDelete(selection = dependencies.getSelectionInfo()) {
     if (selection && Number.isInteger(selection.mesId)) {
       return selection.mesId;
     }
@@ -429,7 +426,7 @@ export function createFeature({ state, dependencies }) {
       : undefined;
   }
 
-  async function requestNativeMessageDelete() {
+  async function requestNativeMessageDelete(selectionInfo) {
     if (state.editing.quickDeleteBusy) return false;
     if (getCurrentEditTextarea()) {
       dependencies.toastWarn('请先完成当前消息编辑，再执行删除。');
@@ -437,7 +434,7 @@ export function createFeature({ state, dependencies }) {
     }
 
     const ctx = dependencies.getHostContext();
-    const targetMesId = getSelectedMessageIdForDelete();
+    const targetMesId = getSelectedMessageIdForDelete(selectionInfo);
     if (!Array.isArray(ctx?.chat) || !ctx.chat[targetMesId]) {
       dependencies.toastWarn('未找到可删除的楼层。');
       return false;
@@ -447,8 +444,11 @@ export function createFeature({ state, dependencies }) {
     try {
       let mesEl = dependencies.getMessageElement(targetMesId);
       if (!mesEl) {
+        const chatId = dependencies.getCurrentChatId();
+        const targetMessage = ctx.chat[targetMesId];
         await dependencies.executeChatJump(targetMesId);
         mesEl = await dependencies.waitForMessageElement(targetMesId, 2000);
+        if (chatId !== dependencies.getCurrentChatId() || dependencies.getHostContext()?.chat?.[targetMesId] !== targetMessage) return false;
       }
       if (!mesEl) {
         dependencies.toastWarn('未能加载目标楼层，无法打开删除确认。');
@@ -480,5 +480,5 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  return { isElementVisible, getQuickEditButton, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
+  return { isElementVisible, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
 }

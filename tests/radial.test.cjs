@@ -94,13 +94,18 @@ function legacyMenus() {
   return [{ id: 'main', label: '主轮盘', appearance: null, items: [fixtureSlot('prev', '上一楼'), fixtureSlot('next', '下一楼'), fixtureSlot('recent1', '最新楼'), fixtureSlot('quickEdit', '快速编辑'), fixtureSlot('showRange', '跳转/区间'), { label: '收藏', showLabel: true, submenu: 'favorites' }] },
     { id: 'favorites', label: '收藏', appearance: null, items: [fixtureSlot('togglePin', '点选收藏'), fixtureSlot('toggleFavPanel', '最近收藏'), fixtureSlot('openFavoritesManager', '收藏管理')] }];
 }
-function runtime(overrides = {}) {
+function runtime(overrides = {}, dependencies = {}) {
   const document = new Target(); document.body = new Element('body'); document.createElement = tag => new Element(tag); document.createElementNS = (_, tag) => new Element(tag); document.createTextNode = text => { const t = new Element('#text'); t.textContent = text; return t; }; document.activeElement = new Element();
   const window = new Target();
   Object.assign(globalThis, { document, window, innerWidth: 1000, innerHeight: 700 });
   const config = { ...configModule.defaultRadialConfig(), menus: legacyMenus(), enabled: true, mouseEnabled: true, ...overrides };
   const executed = [];
-  const services = radialModule.createFeature({ dependencies: { ...viewModule.createFeature(), ...frameBridgeModule.createFeature(), getRadialConfig: () => config, getCurrentFloor: () => ({ id: 7, total: 9 }), executeShortcutAction: async a => executed.push(a) } });
+  const services = radialModule.createFeature({ state: { layout: {} }, dependencies: {
+    ...viewModule.createFeature(), ...frameBridgeModule.createFeature(),
+    getRadialConfig: () => config, getCurrentFloor: () => ({ id: 7, total: 9 }),
+    getSelectionInfo: () => null, shouldSuppressButtonAction: () => false,
+    executeShortcutAction: async a => executed.push(a), ...dependencies,
+  } });
   services.installRadialGestures();
   return { document, window, config, services, executed, opened: () => document.body.children.length > 0 };
 }
@@ -188,10 +193,86 @@ test('PC mouse and keyboard may open inside the message edit box; one-finger tou
   d.emit('pointerdown', { target: editorTarget }); d.emit('pointermove', { target: editorTarget, clientY: 200 }); assert.equal(r.opened(), false, 'opt-out respected');
   r.services.destroyRadial();
 });
+test('launcher preserves only its own press, filters drag and synthetic clicks, and unbinds', () => {
+  const selected = { mesId: 3 }, dispatched = [], hints = [];
+  let live = selected, suppressed = false;
+  const r = runtime({}, {
+    getSelectionInfo: () => live, shouldSuppressButtonAction: () => suppressed,
+    executeShortcutAction: (action, info) => dispatched.push([action.id, info]), toastInfo: msg => hints.push(msg),
+  });
+  const launcher = new Element();
+  launcher.getBoundingClientRect = () => ({ left: 380, top: 280, right: 420, bottom: 320 });
+  r.services.bindRadialLauncher(launcher);
+  const press = type => launcher.emit(type, { button: 0, pointerType: 'touch' });
+  const choose = () => {
+    for (let i = 0; i < 4; i++) r.document.emit('keydown', { key: 'ArrowRight' });
+    r.document.emit('keydown', { key: 'Enter' });
+  };
+  assert.equal(press('pointerdown').defaultPrevented, true);
+  live = null;
+  press('pointerup'); assert.equal(r.opened(), true);
+  choose(); assert.deepEqual(dispatched, [['quickEdit', selected]]);
+  launcher.emit('click', { detail: 1 }); assert.equal(r.opened(), false);
+  press('pointerdown'); launcher.emit('pointermove', { clientX: 413 }); press('pointerup');
+  assert.equal(r.opened(), false, 'a drag back to the button is not a tap');
+  suppressed = true; press('pointerdown'); press('pointerup'); assert.equal(r.opened(), false);
+  suppressed = false; live = selected; press('pointerdown'); r.services.cancelRadial(); press('pointerup');
+  assert.equal(r.opened(), false, 'chat cancellation also abandons a pending button press');
+  launcher.emit('click', { detail: 0 }); r.document.emit('keydown', { key: 'Escape' });
+  live = null; launcher.emit('click', { detail: 0 }); choose();
+  assert.deepEqual(dispatched.at(-1), ['quickEdit', null]);
+  r.config.enabled = false; launcher.emit('keydown', { key: 'Enter' });
+  assert.equal(hints.length, 1); assert.equal(r.opened(), false);
+  r.services.destroyRadial(); assert.equal(launcher.count(), 0);
+});
+
+test('only the focused card owns selection; stale targets never fall through to another floor', async () => {
+  const { ready, createHarness } = require('./module-harness.cjs'); await ready;
+  const opened = [], edits = [], deleted = [], notices = [];
+  const levels = [0, 1].map(id => ({ isConnected: true, getAttribute: () => String(id),
+    querySelector: () => ({ click: () => opened.push(id) }),
+  }));
+  const chat = [{ mes: 'card', swipe_id: 0 }, { mes: 'host' }];
+  let chatId = 'chat';
+  const body = { textContent: 'card', contains: el => el === body, nodeType: 1, closest: () => null };
+  const range = { commonAncestorContainer: body, startOffset: 1, endOffset: 3, toString: () => 'ar' };
+  const selection = { rangeCount: 1, isCollapsed: false, getRangeAt: () => range };
+  const frame = { tagName: 'IFRAME', matches: () => true, closest: () => levels[0],
+    contentWindow: { getSelection: () => selection },
+    contentDocument: { body, createRange: () => ({ selectNodeContents() {}, setEnd(_, end) { this.end = end; },
+      toString() { return body.textContent.slice(0, this.end); } }) },
+  };
+  const s = createHarness({
+    document: { activeElement: frame, querySelector: () => true, querySelectorAll: () => [frame] },
+    getHostContext: () => ({ chat }), getCurrentChatId: () => chatId, getLastMessageId: () => 1,
+    getMessageElement: id => levels[id], getAnchorMesId: () => 1,
+    handleQuickEditAction: info => edits.push(info), requestNativeMessageDelete: info => deleted.push(info),
+    toastInfo: msg => notices.push(msg),
+  });
+  const snapshot = s.getSelectionInfo();
+  assert.equal(snapshot.mesId, 0); assert.equal(snapshot.selectionCtx.selectedText, 'ar');
+  document.activeElement = null;
+  assert.equal(s.getSelectionInfo(), null, 'ignore the still-selected background card');
+  selection.isCollapsed = true;
+  const run = (id, info) => s.executeShortcutAction({ type: 'plugin', id }, info);
+  await run('quickEdit', snapshot); assert.deepEqual(edits, [snapshot]);
+  await run('swipePreview', snapshot); await run('swipePreview', null);
+  assert.deepEqual(opened, [0, 1], 'explicit null uses the anchor, not the previous card');
+  chat[0].swipe_id = 1; assert.equal(await run('quickDelete', snapshot), false);
+  chat[0].swipe_id = 0; chatId = 'other'; assert.equal(await run('swipePreview', snapshot), false);
+  chatId = 'chat'; frame.contentDocument = { body: { ...body } }; assert.equal(await run('quickEdit', snapshot), false);
+  assert.deepEqual(deleted, []); assert.equal(notices.length, 3);
+});
+
 test('two-finger tap opens only when enabled, never on a two-finger drag', () => {
-  const r = runtime({ touchMode: 'off' }); const d = r.document;
+  const selected = { mesId: 4 }, calls = [];
+  let live;
+  const r = runtime({ touchMode: 'off' }, { getSelectionInfo: () => live, executeShortcutAction: (a, info) => calls.push(info) });
+  const d = r.document;
   const tap = (moved = false) => {
+    live = selected;
     d.emit('pointerdown', { target: editorTarget, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 100, clientY: 100 });
+    live = null;
     d.emit('pointerdown', { target: editorTarget, pointerType: 'touch', pointerId: 2, isPrimary: false, clientX: 160, clientY: 100 });
     if (moved) d.emit('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 160, clientY: 160 });
     d.emit('pointerup', { pointerType: 'touch', pointerId: 2, clientX: 160, clientY: 100 });
@@ -201,7 +282,9 @@ test('two-finger tap opens only when enabled, never on a two-finger drag', () =>
   r.config.touchTwoFinger = true;
   tap(true); assert.equal(r.opened(), false, 'pinch/drag is not a tap');
   tap(); assert.equal(r.opened(), true, 'two-finger tap opens');
-  assert.equal(r.executed.length, 0); r.services.destroyRadial();
+  assert.equal(calls.length, 0);
+  d.emit('keydown', { key: 'ArrowRight' }); d.emit('keydown', { key: 'Enter' });
+  assert.deepEqual(calls, [selected]); r.services.destroyRadial();
 });
 test('deleting the last child sector removes the secondary marker at the source', async () => {
   const editor = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', 'src', 'radial-editor.js')).href);
@@ -246,7 +329,12 @@ test('submenu release enters a separately configured wheel, never executes a par
 });
 test('touch scroll cancels pending hold and multitap opens only after configured count', async () => {
   const r = runtime({ touchMode: 'longPress', longPress: 300 });
-  r.document.emit('pointerdown', { pointerType: 'touch', button: 0 }); r.document.emit('pointermove', { pointerType: 'touch', clientY: 330 }); await new Promise(resolve => setTimeout(resolve, 320)); assert.equal(r.opened(), false);
+  r.document.emit('pointerdown', { pointerType: 'touch', button: 0 });
+  assert.equal(r.document.emit('selectstart').defaultPrevented, true);
+  assert.equal(r.document.emit('contextmenu', { target: inputTarget }).defaultPrevented, undefined);
+  r.document.emit('pointermove', { pointerType: 'touch', clientY: 330 });
+  assert.equal(r.document.emit('selectstart').defaultPrevented, undefined);
+  await new Promise(resolve => setTimeout(resolve, 320)); assert.equal(r.opened(), false);
   r.config.touchMode = 'multiTap';
   for (let n = 0; n < 2; n++) { r.document.emit('pointerdown', { pointerType: 'touch', button: 0 }); r.document.emit('pointerup', { pointerType: 'touch', button: 0 }); assert.equal(r.opened(), n === 1); }
   assert.equal(r.executed.length, 0); r.services.destroyRadial();
@@ -452,7 +540,8 @@ test('settings UI supports same-page primary/secondary free editing, co-screen p
       getSchemeLibrary: () => ({ actions: [], appearances: [] }), saveSchemeLibrary: async () => {}, loadSchemeLibrary: async () => {}, onSchemeLibraryChange: () => () => {}, schemeLibraryStatus: () => ({ loaded: true, error: '', actions: 0, appearances: 0 }), saveFavoritesPreviewMode: () => {},
     },
   });
-  settingsFeature.mountRadialSettings(mount);
+  const showPage = settingsFeature.mountRadialSettings(mount);
+  showPage('appearance');
 
   // 1. Sidebar theme button syncs with dropdown and vice-versa
   themeLightBtn.emit('click');
@@ -466,6 +555,7 @@ test('settings UI supports same-page primary/secondary free editing, co-screen p
   assert.equal(savedConfig.panelTheme, 'dark');
   assert.equal(themeDarkBtn.classes.has('is-active'), true);
 
+  showPage('actions');
   const actionsPage = mount.querySelector('[data-stcj-page=actions]');
   const findBtn = text => actionsPage.all().find(n => n.tagName === 'BUTTON' && n.textContent === text);
   const canvasCell = (tier, i) => actionsPage.all().find(n => n.dataset?.editTier === tier && n.dataset.editIndex === String(i));
@@ -571,15 +661,19 @@ function editorReviewFixture(overrides) {
     listShortcutActions:()=>[{type:'plugin',id:'prev',label:'prev'}],isShortcutActionAvailable:()=>true,cancelRadial:()=>{},
     createRadialView:opts=>viewModule.createFeature().createRadialView(opts),loadFavoritesPreviewMode:()=> 'swipe_default',getSchemeLibrary: () => ({ actions: [], appearances: [] }), saveSchemeLibrary: async () => {}, loadSchemeLibrary: async () => {}, onSchemeLibraryChange: () => () => {}, schemeLibraryStatus: () => ({ loaded: true, error: '', actions: 0, appearances: 0 }), saveFavoritesPreviewMode:()=>{}
   }});
-  feature.mountRadialSettings(mount);
+  const showPage = feature.mountRadialSettings(mount);
+  showPage('actions');
   const actions=mount.querySelector('[data-stcj-page=actions]');
-  return {r,mount,actions,feature,saved:()=>saved,writes:()=>writes,cell:(tier,i)=>actions.all().find(n=>n.dataset.editTier===tier&&n.dataset.editIndex===String(i))};
+  return {r,mount,actions,feature,showPage,saved:()=>saved,writes:()=>writes,cell:(tier,i)=>actions.all().find(n=>n.dataset.editTier===tier&&n.dataset.editIndex===String(i))};
 }
 test('center deselection refreshes appearance and stale child controls cannot mutate or record history', () => {
   const f=editorReviewFixture(); f.cell('main',5).click(); f.cell('sub',0).click();
+  f.showPage('appearance');
   const stale=f.mount.querySelector('[aria-label="独立二级外观"]'); assert.ok(stale);
   const before=JSON.stringify(f.saved()), writes=f.writes();
+  f.showPage('actions');
   f.actions.querySelector('.stcj-radial-center').click();
+  f.showPage('appearance');
   assert.equal(f.mount.querySelector('[aria-label="独立二级外观"]'),null);
   stale.checked=true; assert.doesNotThrow(()=>stale.emit('change'));
   assert.equal(JSON.stringify(f.saved()),before);assert.equal(f.writes(),writes);
@@ -588,6 +682,7 @@ test('center deselection refreshes appearance and stale child controls cannot mu
 });
 test('shared appearance selector identifies the parent and isolates only the selected second parent', () => {
   const f=editorReviewFixture();
+  f.showPage('appearance');
   const picker=f.mount.querySelector('[aria-label="外观编辑轮盘"]');
   assert.ok(picker.children.some(n=>n.value==='parent:0')); assert.ok(picker.children.some(n=>n.value==='parent:5'));
   picker.value='parent:5';picker.emit('change');
@@ -604,7 +699,7 @@ test('action catalog is the single source for toolbar icons, registry and radial
   const fs = require('node:fs'), path = require('node:path');
   const ids = catalog.ACTION_CATALOG.map(a => a.id);
   assert.equal(new Set(ids).size, ids.length, 'catalog ids are unique');
-  for (const b of constants.CONFIGURABLE_BUTTONS.filter(b => b.id !== 'pinGroup')) assert.ok(ids.includes(b.id), `toolbar button ${b.id} is in the catalog`);
+  for (const b of constants.CONFIGURABLE_BUTTONS.filter(b => !b.toolbarOnly)) assert.ok(ids.includes(b.id), `toolbar button ${b.id} is in the catalog`);
   for (const entry of catalog.ACTION_CATALOG) assert.match(catalog.iconSvg(entry.icon), /^<svg/, `${entry.id} uses a trusted toolbar SVG`);
   const s = registryModule.createFeature({ dependencies: { handleAction() {}, toastInfo() {} } });
   assert.deepEqual(s.listShortcutActions().map(a => a.id), ids, 'every catalog entry is automatically available to radial settings');
@@ -675,16 +770,26 @@ test('rounded sector geometry stays closed and falls back to sharp corners at ze
   assert.equal((round.path.match(/Q/g) || []).length, 4); assert.match(round.path, /Z$/);
   assert.equal(viewModule.sectorGeometry(0, 1, 120, 55, 0, 0, null, 6).path.includes('Q'), false);
 });
-test('toolbar visibility action is registered and calls the toggle service', async () => {
-  let hidden = 0, handled = 0;
-  const reg = registryModule.createFeature({ dependencies: { handleAction: () => { handled++; }, toastInfo() {}, toggleGlobalHide: () => { hidden++; } } });
-  const entry = reg.listShortcutActions().find(a => a.id === 'toggleToolbar');
-  assert.ok(entry); await reg.executeShortcutAction({ type: entry.type, id: entry.id });
-  assert.equal(hidden, 1); assert.equal(handled, 0);
+test('wheel schemes retain individual targets and reject an inactive bar without redirecting to the first', async () => {
+  const { normalizeActionScheme } = await import('../src/scheme-store.js');
+  const actions = [
+    { id: 'toggleToolbar' }, { id: 'toggleOrientation' }, { id: 'toggleCollapse', target: 'all' },
+    { id: 'toggleToolbar', target: 1 }, { id: 'toggleOrientation', target: 2 },
+  ];
+  const items = actions.map(action => ({ action: { type: 'plugin', ...action } }));
+  const scheme = normalizeActionScheme({ menus: [{ id: 'main', items }] });
+  const calls = [], notices = [];
+  const reg = registryModule.createFeature({ dependencies: {
+    getToolbarCount: () => 2, toastInfo: text => notices.push(text),
+    handleAction: (id, { index }) => calls.push([id, index]),
+  } });
+  for (const item of scheme.menus[0].items) await reg.executeShortcutAction(item.action);
+  assert.deepEqual(calls, [['toggleToolbar', 'all'], ['toggleOrientation', 0], ['toggleCollapse', 'all'], ['toggleToolbar', 1]]);
+  assert.equal(notices.length, 1);
 });
 test('extension-backed actions are available only while their host extension is', () => {
   let installed = false;
-  const reg = registryModule.createFeature({ dependencies: { handleAction() {}, toastInfo() {}, toggleGlobalHide() {}, isSwipePreviewerAvailable: () => installed } });
+  const reg = registryModule.createFeature({ dependencies: { handleAction() {}, toastInfo() {}, isSwipePreviewerAvailable: () => installed } });
   assert.equal(reg.isShortcutActionAvailable({ type: 'plugin', id: 'swipePreview' }), false);
   assert.equal(reg.isShortcutActionAvailable({ type: 'plugin', id: 'prev' }), true);
   assert.equal(reg.isShortcutActionAvailable({ type: 'plugin', id: 'missing' }), false);

@@ -23,7 +23,6 @@ export const requiredServices = [
   "toastInfo",
   "toastSuccess",
   "toastWarn",
-  "updateFavPanelToggleButton",
   "updateFavoriteNoteById",
   "updateFavoritesUI"
 ];
@@ -93,15 +92,17 @@ export function createFeature({ state, dependencies }) {
     return true;
   }
 
-  function setFavPanelOpen(open) {
+  function setFavPanelOpen(open, index = 0) {
     state.favorites.favPanelOpen = !!open;
 
     const root = document.getElementById(constants.ROOT_ID);
     if (root) {
-      root.classList.toggle('stcj-fav-open', state.favorites.favPanelOpen);
       const panel = dependencies.getFavoritePanelElement(root);
+      if (panel && open) {
+        const bar = root.querySelector('[data-bar-index="' + index + '"]');
+        if (bar && panel.parentElement !== bar) bar.appendChild(panel);
+      }
       if (panel) panel.setAttribute('aria-hidden', state.favorites.favPanelOpen ? 'false' : 'true');
-      dependencies.updateFavPanelToggleButton(root);
       dependencies.updateFavoritesUI(root);
       if (state.favorites.favPanelOpen) requestAnimationFrame(() => dependencies.applyFavoritePanelPosition(root, { force: true }));
     }
@@ -121,8 +122,6 @@ export function createFeature({ state, dependencies }) {
 
     const root = document.getElementById(constants.ROOT_ID);
     if (root) {
-      const pinBtn = root.querySelector('.stcj-btn.stcj-pin');
-      pinBtn?.classList.toggle('stcj-pin-active', state.favorites.pinMode);
       dependencies.updateFavoritesUI(root);
     }
 
@@ -130,9 +129,9 @@ export function createFeature({ state, dependencies }) {
     else detachPinPickListeners();
   }
 
-  function togglePinMode() {
+  function togglePinMode(index = 0) {
     // 第一次点：打开面板并进入点选
-    if (!state.favorites.favPanelOpen) setFavPanelOpen(true);
+    if (!state.favorites.favPanelOpen) setFavPanelOpen(true, index);
 
     setPinMode(!state.favorites.pinMode);
 

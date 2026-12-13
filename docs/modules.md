@@ -26,11 +26,12 @@ index.js → application.js → 功能工厂
 | `constants.js` | DOM ID、存储键、默认值、图标/按钮定义；不放实例可变状态 |
 | `state.js` | 每次组合创建全新的状态树、Map、Set、token；不注册副作用 |
 | `settings.js` | localStorage、extensionSettings 读取、校验、默认合并和持久化 |
-| `settings-ui.js` | 扩展设置面板、按钮布局与拖动排序 |
+| `settings-ui.js` | 扩展设置入口、按需构建的设置对话框和分区导航 |
 | `host.js` | 宿主上下文/事件名兼容、弹窗、聊天滚动容器、swipe/editor/chat-jump API、宿主样式恢复 |
 | `navigation.js` | 视口锚点、楼层跳转、即时滚动、可见楼层观察器、快速翻页；`watchCurrentFloor` 是所有“当前楼层”实时展示的唯一订阅源 |
 | `outline.js` | 楼层大纲面板、筛选、分页（只构建当前页的行）、跳转与气泡组原地预览（复用收藏预览的格式化/净化管线）、面板拖动/缩放与日间/夜间主题 |
-| `toolbar-entry.js` | 快捷隐藏/显示悬浮条的便捷入口：按设置插入发送栏左/右侧或 Quick Reply 按钮栏，宿主重绘后重新插入；执行与设置按钮相同的 `toggleGlobalHide` |
+| `toolbar-editor.js` | 悬浮条实样编辑器，管理当前所选条和按钮，复用 toolbar 的布局，不绑定真实动作 |
+| `toolbar-entry.js` | 快捷隐藏/显示悬浮条的便捷入口：按设置插入发送栏左/右侧或 Quick Reply 按钮栏，宿主重绘后重新插入；执行与设置按钮相同的 `toggleToolbarVisibility` |
 | `swipe-previewer.js` | Swipe Previewer 扩展联动：检测其消息按钮是否存在，按“选中楼层 → 当前楼层”的同一规则点击对应楼层的原生按钮 |
 | `range.js` | 楼层/区间解析、区间事务、前后翻段、恢复默认视图；守护 tt managed DOM 所有权 |
 | `message-content.js` | 消息文本、swipe 分支和当前快照读取 |
@@ -38,7 +39,7 @@ index.js → application.js → 功能工厂
 | `selection.js` | 选中文字提取、归一化、编辑框文本匹配/偏移映射 |
 | `editing.js` | 快速编辑生命周期、高亮定位、外部点击保存、宿主原生删除委托 |
 | `actions.js` | 工具栏 action 分派，不放 UI 模板或持久化实现 |
-| `toolbar.js` | 工具栏 DOM、位置/缩放/方向/折叠/拖动和按钮绑定 |
+| `toolbar.js` | 单一根容器下的 1–3 个 .stcj-bar、共享预览模板、每条定位/方向/折叠/拖动和动作绑定 |
 | `favorite-store.js` | 收藏元数据格式、迁移、分支/消息匹配、索引、显式/延迟保存 |
 | `favorite-preview.js` | 收藏文本格式化、regex、HTML 清理、iframe srcdoc 与消息高度协议 |
 | `favorite-manager.js` | 收藏管理器、侧栏、详情页和异步预览渲染 |
@@ -70,11 +71,17 @@ index.js → application.js → 功能工厂
 ## 保持的兼容契约
 
 - localStorage：`st_chat_jumper_settings_v1`；extensionSettings：`ST-Chat-Jumper`；chatMetadata：`stcjFavorites`，记录字段不变。
-- DOM、CSS class、按钮 action、iframe 协议 `stcj-favorites-preview-v1` 保持原样。日间模式只在 `.stcj-theme-light` 下覆盖配色（悬浮条主题存扩展设置 `toolbarTheme`，便捷入口位置存 `toolbarEntryPlacement`）。
+- 根 ID、按钮 action、iframe 协议 `stcj-favorites-preview-v1` 保持原样。日间模式只在 `.stcj-theme-light` 下覆盖配色（悬浮条主题存扩展设置 `toolbarTheme`，便捷入口位置存 `toolbarEntryPlacement`）。
 - `window.__ST_CHAT_JUMPER_INSTANCE__` 与 `window.stcjCleanup` 保留；新实例先销毁旧实例；销毁幂等。
 - tt managed 虚拟列表只委托单楼导航，绝不由插件重绘区间；静态聊天继续使用宿主 `addOneMessage`。
 - Popup 数值返回、取消/空备注、异步保存失败、切换聊天保护与宿主 CSS 恢复语义保留。
 - 额外补齐启动早期清理：销毁等待 APP_READY 的实例会取消其监听和等待计时器，防止旧实例在晚到事件后复活。
+
+### 多悬浮条与选区
+
+- `#stcj-root` 是共同的事件和生命周期边界。`toolbar.js` 对每条使用相同的 `createBar` / `applyBarLayout`；`createToolbarPreview` 仅渲染、不执行动作。条与预览内用 `data-button-id` 标识可排序项，`data-action` 标识实际动作，收藏组仍是一个可排序项。只供悬浮条用的入口标为 `toolbarOnly`，不向轮盘注册自呼出动作。
+- `settings.js` 从浏览器的 `st_chat_jumper_settings_v1` 读取 `toolbarCount` 和 `bars[0..2]`，沿用原键并将旧平铺字段读入第一条。酒馆扩展配置保存 `toolbarButtons[index]`，首次编辑时迁入原 `buttons`。减少数量不删除任何槽。
+- 共享订阅和菜单只挂一次；重用同一收藏面板，打开时移到来源条。动作入口 `handleAction(action, { index, selectionInfo })`：轮盘通过 `toolbarTarget` 解析目录默认值和动作引用的 `target`（从 0 开始或 `all`），当前设备未启用的条不执行。`hiddenBars` 从旧 `globalHidden` 迁移，全局隐藏由已启用条的状态推导。未传选区的直接动作读取实时选区，轮盘的 null 表示触发时确实未选字。涉及选区的轮盘动作在执行前核验消息来源，过期时拒绝操作。
 
 ## 添加功能
 
@@ -82,7 +89,7 @@ index.js → application.js → 功能工厂
 2. 需要新状态时在 `createState()` 的相应分支添加初值，并明确创建、重置、销毁责任；不要在文件顶层放可变集合/计时器。
 3. 将跨功能调用列入 `requiredServices`，通过 `dependencies.name()` 使用；同文件内部调用保持普通函数调用。
 4. 新模块在 `application.js` 导入并加入 `features`。工厂只返回服务，实际监听/异步工作在 start/显式操作里进行。
-5. 涉及按钮时同时更新 `CONFIGURABLE_BUTTONS`、`BUTTON_DOM_MAP`、工具栏 DOM 和 action 分派；保留已存按钮顺序的合并逻辑。
+5. 涉及按钮时同时更新 `CONFIGURABLE_BUTTONS`、`createBar` 的按钮标识与动作分派；保留已存按钮顺序的合并逻辑。
 6. 新监听必须返回卸载函数，或挂到其专属服务的 `.detach`；在统一 teardown 接入。异步 UI 写入必须继续使用操作序号/聊天引用校验。
 7. 添加实际 import 模块的行为测试，不用函数源码切片模拟运行时。
 

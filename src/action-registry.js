@@ -1,5 +1,5 @@
-import { ACTION_CATALOG } from './action-catalog.js';
-export const requiredServices = ['handleAction', 'isSwipePreviewerAvailable', 'toastInfo', 'toggleGlobalHide'];
+import { ACTION_CATALOG, toolbarTarget } from './action-catalog.js';
+export const requiredServices = ['handleAction', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount'];
 
 // No DOM clicks, eval, or host-private imports. Future action providers register
 // a namespaced ID and handler and keep their own host capability checks.
@@ -16,17 +16,37 @@ export function createFeature({ dependencies }) {
     actions.set(key, { ...action });
     return () => actions.delete(key);
   }
-  for (const item of ACTION_CATALOG) registerShortcutAction({ type: 'plugin', id: item.id, label: item.label, icon: item.icon, requires: item.requires, execute: () => item.service === 'toggleGlobalHide' ? dependencies.toggleGlobalHide() : dependencies.handleAction(item.run || item.id) });
+  for (const item of ACTION_CATALOG) registerShortcutAction({
+    type: 'plugin', id: item.id, label: item.label, icon: item.icon, requires: item.requires,
+    execute: options => dependencies.handleAction(item.run || item.id, options),
+  });
   function listShortcutActions() { return [...actions.values()].map(({ type, id, label, icon }) => ({ type, id, label, icon })); }
   // Registered, and its required host extension (if any) is currently available.
   function isShortcutActionAvailable(ref) {
     const action = actions.get(`${ref?.type}:${ref?.id}`);
     return !!action && (!action.requires || !!requirements[action.requires]?.());
   }
-  async function executeShortcutAction(ref) {
+  async function executeShortcutAction(ref, selectionInfo) {
     const action = actions.get(`${ref?.type}:${ref?.id}`);
     if (!action) { dependencies.toastInfo('此轮盘动作尚未注册或不可用'); return false; }
-    try { await action.execute(); return true; }
+    // Never let a stale target fall through to the current (or, for delete, last) floor.
+    // Unrelated actions and third-party providers never receive selected chat text.
+    const usesSelection = action.type === 'plugin' && ['quickEdit', 'quickDelete', 'swipePreview'].includes(action.id);
+    if (usesSelection && selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) {
+      dependencies.toastInfo('选中的消息已变化，请重新选中文字。');
+      return false;
+    }
+    try {
+      const index = toolbarTarget(ref);
+      if (typeof index === 'number' && index >= dependencies.getToolbarCount()) {
+        dependencies.toastInfo('当前设备未启用第 ' + (index + 1) + ' 条悬浮条。');
+        return false;
+      }
+      if (index !== undefined) await action.execute({ index });
+      else if (usesSelection) await action.execute({ selectionInfo });
+      else await action.execute();
+      return true;
+    }
     catch (error) { console.warn('[STCJ] Shortcut action failed', error); dependencies.toastInfo('轮盘动作执行失败，请检查当前聊天状态'); return false; }
   }
   return { registerShortcutAction, listShortcutActions, isShortcutActionAvailable, executeShortcutAction };

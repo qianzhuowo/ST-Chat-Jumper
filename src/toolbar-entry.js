@@ -1,6 +1,6 @@
 // Quick hide/show entry for the floating toolbar, placed into the host's send form or the
-// Quick Reply bar. It runs the same toggleGlobalHide service as the settings button.
-export const requiredServices = ['getToolbarEntryPlacement', 'saveToolbarEntryPlacement', 'toggleGlobalHide'];
+// Quick Reply bar. It runs the same toggleToolbarVisibility service as the settings button.
+export const requiredServices = ['getToolbarEntryPlacement', 'saveToolbarEntryPlacement', 'toggleToolbarVisibility'];
 
 const ENTRY_ID = 'stcj-toolbar-entry';
 const QR_CONTAINERS = '#qr--bar > .qr--buttons, #qr--popout > .qr--body > .qr--buttons';
@@ -53,7 +53,7 @@ export function createFeature({ state, dependencies }) {
     entry.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      dependencies.toggleGlobalHide();
+      dependencies.toggleToolbarVisibility();
     });
     return entry;
   }

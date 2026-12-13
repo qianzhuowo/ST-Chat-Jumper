@@ -14,6 +14,13 @@ node_modules/
 /release/
 /artifacts/
 *.tgz
+/*.zip
+*.js.map
+*.css.map
+.yarn/build-state.yml
+.bun/
+__pycache__/
+.venv/
 .cache/
 .parcel-cache/
 .vite/
@@ -27,12 +34,35 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+playwright/.auth/
+/test-output/
+/reports/
+/traces/
+/recordings/
+/browser-profile*/
+*.har
+*.cpuprofile
+*.heapsnapshot
+# Raw captures at the repository root; curated guides live in docs/images/.
+/*.png
+/*.webp
+/*.gif
+/*.mp4
+/*.webm
 
 # Only portable regression tests and their shared harness belong in Git.
 # Local CDP/smoke scripts use machine-specific hosts, ports and paths.
 # This also excludes test JSON, screenshots, logs and validation output.
 /tests/*
 !/tests/*.test.cjs
+/tests/*.local.test.cjs
+/tests/*.live.test.cjs
+/tests/*.smoke.test.cjs
+/tests/*.cdp.test.cjs
+/*.test.cjs
+/*.spec.js
+/smoke-*.cjs
+/cdp-*.cjs
 !/tests/module-harness.cjs
 !/tests/radial-state-guard.cjs
 

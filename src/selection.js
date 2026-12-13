@@ -3,7 +3,10 @@ import * as constants from './constants.js';
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "clamp",
-  "getChatFrames",
+  "getCurrentChatId",
+  "getHostContext",
+  "getMessageElement",
+  "isChatFrame",
   "getMessageTextContainer"
 ];
 
@@ -42,58 +45,58 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
+  const MESSAGE = '#chat .mes[mesid]';
+  const CONTROL = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
+
+  // Only the focused document owns a live selection. Browsers keep independent,
+  // non-collapsed ranges in background frames long after leaving those cards.
   function getSelectionInfo() {
-    // 1) 主文档选择
     try {
-      const sel = window.getSelection?.();
-      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        const node = range.commonAncestorContainer;
-        const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-        const mesEl = el?.closest?.('#chat .mes[mesid]') || null;
-        if (mesEl) {
-          const mesId = parseInt(mesEl.getAttribute('mesid') || '', 10);
-          if (!Number.isNaN(mesId)) {
-            const container = dependencies.getMessageTextContainer(mesEl) || mesEl;
-            const selectionCtx = getSelectionContextInElement(container, { win: window, doc: document });
-            return { mesEl, mesId, selectionCtx };
-          }
-        }
-      }
+      const active = document.activeElement;
+      const frame = dependencies.isChatFrame(active) ? active : null;
+      if (!frame && active?.tagName === 'IFRAME') return null;
+      const doc = frame ? frame.contentDocument : document;
+      const win = frame ? frame.contentWindow : window;
+      if (!doc || !win || doc.activeElement?.closest?.(CONTROL)) return null;
+      const sel = win.getSelection?.();
+      if (sel?.rangeCount !== 1 || sel.isCollapsed) return null;
+      const range = sel.getRangeAt(0);
+      const node = range.commonAncestorContainer;
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      if (el?.closest(CONTROL) || el?.closest('button')) return null;
+      const mesEl = (frame || el)?.closest(MESSAGE);
+      const id = mesEl?.getAttribute('mesid');
+      if (!id || !/^\d+$/.test(id)) return null;
+      const mesId = Number(id);
+      const container = frame ? doc.body : dependencies.getMessageTextContainer(mesEl);
+      const selectionCtx = getSelectionContextInElement(container, { win, doc });
+      if (!selectionCtx?.selectedText.trim()) return null;
+      const message = dependencies.getHostContext()?.chat?.[mesId];
+      return {
+        mesEl, mesId, selectionCtx,
+        source: { chatId: dependencies.getCurrentChatId(), message, text: message?.mes, swipe: message?.swipe_id, frame, container },
+      };
     } catch {
-      /* ignore */
+      // Cross-origin or replaced iframe, or a range detached during a render.
+      return null;
     }
+  }
 
-    // 2) 聊天卡片 iframe 内选择（同源/可访问的情况下）
+  // Check the original floor and rendered text, not the live Selection: opening
+  // a wheel may collapse it. A recycled floor number is not the same message.
+  function isSelectionCurrent({ mesEl, mesId, selectionCtx, source }) {
     try {
-      for (const iframe of dependencies.getChatFrames()) {
-        try {
-          const win = iframe.contentWindow;
-          const doc = iframe.contentDocument;
-          if (!win || !doc) continue;
-          const sel = win.getSelection?.();
-          if (!sel || sel.isCollapsed || sel.rangeCount <= 0) continue;
-
-          const mesEl = iframe.closest?.('#chat .mes[mesid]') || null;
-          if (!mesEl) continue;
-
-          const mesId = parseInt(mesEl.getAttribute('mesid') || '', 10);
-          if (Number.isNaN(mesId)) continue;
-
-          const container = doc.body || doc.documentElement;
-          if (!container) continue;
-          const selectionCtx = getSelectionContextInElement(container, { win, doc });
-          return { mesEl, mesId, selectionCtx };
-        } catch {
-          // 跨域 iframe / blob 访问失败等：跳过
-          continue;
-        }
-      }
+      const { frame, container, message } = source;
+      if (source.chatId !== dependencies.getCurrentChatId() || !mesEl.isConnected ||
+          dependencies.getMessageElement(mesId) !== mesEl || dependencies.getHostContext()?.chat?.[mesId] !== message ||
+          message?.mes !== source.text || message?.swipe_id !== source.swipe) return false;
+      if (frame) {
+        if (frame.closest(MESSAGE) !== mesEl || frame.contentDocument?.body !== container) return false;
+      } else if (dependencies.getMessageTextContainer(mesEl) !== container) return false;
+      return container.textContent === selectionCtx.displayText;
     } catch {
-      /* ignore */
+      return false;
     }
-
-    return null;
   }
 
   function normalizeAndMap(text, options) {
@@ -391,5 +394,5 @@ export function createFeature({ state, dependencies }) {
     return best;
   }
 
-  return { getSelectionContextInElement, getSelectionInfo, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
+  return { getSelectionContextInElement, getSelectionInfo, isSelectionCurrent, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
 }
