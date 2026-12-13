@@ -3,7 +3,20 @@
 SillyTavern 悬浮跳转条/轮盘插件，提供快捷楼层导航、快速编辑、翻页、楼层收藏等功能。
 > 已兼容TauriTavern（tt 酒馆）
 
+## 23 秒看懂 Chat Jumper · TauriTavern 实录
+
+跟着鼠标看：点 **1 / 2 / 3** 跳到倒数几楼，切换长消息的头尾，再输入 `4-10` 只看这段聊天。拖选文字后点铅笔直接修改，点图钉收藏，最后用轮盘一划回到最新楼。
+
+**[▶ 查看完整实录（MP4 · 23 秒 · 1.3 MiB）](docs/images/tt-demo.mp4)**　绿色光圈表示鼠标位置，金色表示按下或拖动。
+
+[![点击打开 MP4：倒数跳转、楼层头尾、区间、选字快编、收藏回跳和右划轮盘](docs/images/overview.gif)](docs/images/tt-demo.mp4)
+
+> 演示使用测试聊天。轮盘默认关闭，需在「触发与安全」启用快捷轮盘及鼠标手势，片中使用 **Alt + 右键**。TT 开启宿主虚拟滚动时仅支持单楼跳转，区间显示需关闭该模式并重载。
+
 ## 功能
+
+<details>
+<summary>观看单项视频：悬浮条和轮盘</summary>
 
 <table>
   <tr>
@@ -15,6 +28,8 @@ SillyTavern 悬浮跳转条/轮盘插件，提供快捷楼层导航、快速编�
     <td align="center"><video src="https://github.com/user-attachments/assets/4c374c54-9fbb-429c-8e0e-16d4cd282108" controls="controls" width="80%" loop></video></td>
   </tr>
 </table>
+
+</details>
 
 - **快速跳转** — 最近 3 楼 / 快速翻页（左/右）/ 上一楼 / 下一楼（跳到头部）
 - **精确对齐** — 当前楼层头部 (H) / 尾部 (L) 对齐
@@ -32,7 +47,12 @@ SillyTavern 悬浮跳转条/轮盘插件，提供快捷楼层导航、快速编�
 
 打开扩展设置中的 **Chat Jumper**，在「触发与安全」开启快捷轮盘。下面以三条悬浮条为例，让轮盘上方的格子只切换第 2 条的方向。
 
+<details>
+<summary>展开四步设置动图</summary>
+
 ![四步演示：选中条 2、切换横向并开启拖拽柄、设置上方扇区的动作、指定第 2 条](docs/images/toolbar-wheel.gif)
+
+</details>
 
 1. **悬浮条与导航** → 数量选「3 条」，点「条 2」。
 2. 选择「横向」，打开「拖拽柄」。回到聊天后，拖动左侧的点阵即可移动这条工具栏。
