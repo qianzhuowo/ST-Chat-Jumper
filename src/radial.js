@@ -1,6 +1,6 @@
 import { resolveSubringBounds, resolveWheelAppearance, arcHitIndex } from './radial-view.js';
 import { normalizeRadialAppearance } from './radial-config.js';
-export const requiredServices = ['getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame', 'getSelectionInfo', 'shouldSuppressButtonAction', 'toastInfo'];
+export const requiredServices = ['getHostContext', 'getCurrentChatId', 'getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame', 'getSelectionInfo', 'shouldSuppressButtonAction', 'toastInfo'];
 
 export function radialHitTest(x, y, center, count, deadZone, cancelDistance, rotation = 0) {
   const dx = x - center.x, dy = y - center.y;
@@ -55,10 +55,27 @@ export function createFeature({ state, dependencies }) {
       previousFocus = null;
     }
   }
+  // Keep one press-local resolver. The touch target itself is cleared on release,
+  // while the wheel can stay open for a second tap or a child sector.
+  function captureHeldRow(target) {
+    const row = target?.closest?.('#chat > .mes[mesid]');
+    const id = row?.getAttribute?.('mesid');
+    if (!/^(0|[1-9]\d*)$/.test(id)) return () => null;
+    const ctx = dependencies.getHostContext();
+    const chatId = dependencies.getCurrentChatId(ctx);
+    const message = ctx?.chat?.[id], swipe = message?.swipe_id, text = message?.mes;
+    return () => {
+      const live = dependencies.getHostContext();
+      if (!message || live?.chat?.[id] !== message || message.swipe_id !== swipe || message.mes !== text ||
+          dependencies.getCurrentChatId(live) !== chatId || !row.isConnected ||
+          row.parentElement !== document.getElementById('chat') || row.getAttribute('mesid') !== id) return null;
+      return row;
+    };
+  }
   function dispatch(action) {
-    const selectionInfo = active.selectionInfo;
+    const { selectionInfo, heldRow } = active;
     cancelRadial();
-    if (action) void dependencies.executeShortcutAction(action, selectionInfo);
+    if (action) void dependencies.executeShortcutAction(action, selectionInfo, heldRow);
   }
 
   // Capture before the browser can move focus or collapse a range. The button
@@ -245,7 +262,8 @@ export function createFeature({ state, dependencies }) {
     overlay.tabIndex = -1; overlay.setAttribute('aria-label', 'Chat Jumper 快捷轮盘');
     previousFocus = document.activeElement;
     // Live values are read once before the overlay covers the chat; it cannot scroll while open.
-    const liveValues = { floor: dependencies.getCurrentFloor() };
+    const needsFloor = config.menus.some(m => m.items.some(i => i.action?.type === 'plugin' && i.action.id === 'currentFloor'));
+    const liveValues = { floor: needsFloor ? dependencies.getCurrentFloor() : null };
     active = {
       config,
       selectionInfo: selectionInfo === undefined ? dependencies.getSelectionInfo() : selectionInfo,
@@ -271,7 +289,10 @@ export function createFeature({ state, dependencies }) {
     overlay.addEventListener('click', e => { if (e.target === overlay) cancelRadial(); });
     document.body.append(overlay); render(); if (!keepFocus) overlay.focus({ preventScroll: true });
     // Custom icons come from the separate user icon file; re-render once it arrives.
-    if (dependencies.loadIconLibrary && !dependencies.iconLibraryStatus?.().loaded) { const opened = active; void dependencies.loadIconLibrary().then(() => { if (active === opened) render(); }); }
+    const userIcon = id => id?.startsWith('user:');
+    const needsIcons = userIcon(config.appearance?.centerIconId) ||
+      config.menus.some(m => userIcon(m.appearance?.centerIconId) || m.items.some(i => userIcon(i.iconId)));
+    if (needsIcons && dependencies.loadIconLibrary && !dependencies.iconLibraryStatus?.().loaded) { const opened = active; void dependencies.loadIconLibrary().then(() => { if (active === opened) render(); }); }
     return true;
   }
   // Painted area: the primary ring with its centre, plus the visible secondary arc.
@@ -420,6 +441,7 @@ export function createFeature({ state, dependencies }) {
       (input.target.closest?.(EDITOR_SELECTOR) || radialTargetAllowed(input, c, 'touch'));
     function startHold(p) {
       if (pending !== p || !openRadial(p.x, p.y, p.id, true, { keepFocus: true, selectionInfo: p.selectionInfo, holdTarget: p.target })) return;
+      active.heldRow = p.heldRow;
       // Keep ordinary scrolling passive. Only an activated hold owns its original touch stream.
       active.releaseTouch = dependencies.listenChatSurface('touchmove', ({ event, innerTarget }) => {
         if (holding(innerTarget) && event.cancelable) event.preventDefault();
@@ -462,7 +484,10 @@ export function createFeature({ state, dependencies }) {
       if (taps && (mode !== 'multiTap' || taps.frame !== frame || time - taps.time > c.tapInterval || Math.hypot(x - taps.x, y - taps.y) > 24)) taps = null;
       const selectionInfo = taps ? taps.selectionInfo : dependencies.getSelectionInfo();
       pending = { id: e.pointerId, x, y, touch, time, config: c, frame, target: innerTarget, mode, selectionInfo };
-      if (mode === 'longPress') holdTimer = setTimeout(startHold, c.longPress, pending);
+      if (mode === 'longPress') {
+        pending.heldRow = captureHeldRow(input.target);
+        holdTimer = setTimeout(startHold, c.longPress, pending);
+      }
     }, true);
     function contact(p, id) { return p?.id === id ? p : p?.second?.id === id ? p?.second : null; }
     surface('pointermove', ({ event: e, x, y }) => {

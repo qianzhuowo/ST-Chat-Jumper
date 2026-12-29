@@ -694,10 +694,12 @@ export function createFeature({ dependencies }) {
     }
     const about = page('about', '关于与设计致谢', '独立浏览器实现 · 无构建依赖 · 与 SillyTavern / TauriTavern 共用服务架构。');
     function buildAbout() {
+      const notes = card(about, '版本更新说明', '本次更新 · 悬浮条和轮盘可添加其他插件的按钮。楼号和楼头、楼尾对齐会选择聊天区里可见高度最大的消息。');
+      notes.append(element('p', '', '4.3.0 · 支持多条悬浮条、实样编辑、轮盘作用对象和手机选区操作。'));
       const credits = card(about, '设计参考与许可边界', '设置分区、交互画布和环形扇区设计参考 StarPie；代码、几何渲染、样式和符号由本插件独立编写。');
       credits.append(element('p', '', 'StarPie © 2026 StarPie Contributors，维护者 SoftBlack42。参考版本 LICENSE 实为 “MIT License (with Non-Commercial Restriction)”，不是标准 MIT。本插件未复制或分发其代码、图片、声音、字体或商标图形，不将其许可表述为本插件许可。'));
       for (const [name, href] of [['StarPie 设计来源', 'https://github.com/SoftBlack42/StarPie'], ['本插件源码与许可证', 'https://github.com/qianzhuowo/ST-Chat-Jumper']]) { const link = element('a', '', name); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; credits.append(link, document.createTextNode(' · ')); }
-      card(about, '动作扩展', '目前仅内置插件动作。酒馆操作、角色卡及自定义命令保留注册接口，不提供虚假的未实现功能，也不执行配置中的任意脚本。');
+      card(about, '动作扩展', '在「插件按钮」中发现或拾取已有按钮，也支持扩展主动注册。长按轮盘的前文透视和消息生图作用于按下的那一楼。');
       const favorites = card(about, '收藏预览兼容设置');
       field(favorites, '收藏预览方式', { value: dependencies.loadFavoritesPreviewMode(), choices: [['swipe_default', '默认预览'], ['swipe_html', 'HTML 预览'], ['star_main', '主界面预览']], onChange: v => dependencies.saveFavoritesPreviewMode(v) });
     }
@@ -754,6 +756,27 @@ export function createFeature({ dependencies }) {
       if (visible('actions') || visible('appearance') || visible('schemes')) loadLibraries();
     }
     detachObserver = () => { mounted = false; pausePreviews(); offIcons?.(); offSchemes(); };
+    // Button library uses the live editor and its existing undo/redo history.
+    activate.panelSlots = () => {
+      const slots = [], stamp = revision;
+      function slot(item, i, j = -1) {
+        const title = "第 " + (i+1) + " 格" + (j < 0 ? "" : " · 子格 " + (j+1)) + " · " + (item.label || "未设置");
+        slots.push({ title, used: !!(item.action || item.submenu || item.iconId || item.iconPath || (item.label && item.label !== "未设置")), put(panel) {
+          if (!mounted || stamp !== revision) return false;
+          change("添加插件按钮", () => {
+            const cell = j < 0 ? mainMenu().items[i] : ownChild(config, i).items[j];
+            clearCell(cell);
+            Object.assign(cell, { label: panel.label, showIcon: true, showLabel: true, action: { type: "plugin", id: panel.id } });
+          });
+          return revision !== stamp;
+        } });
+      }
+      mainMenu().items.forEach((item,i) => {
+        slot(item,i);
+        selectedChild(config,i)?.items.forEach((child,j) => slot(child,i,j));
+      });
+      return slots;
+    };
     return activate;
   }
   return { mountRadialSettings, destroyRadialSettings };

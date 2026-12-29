@@ -3,6 +3,7 @@ import * as constants from './constants.js';
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "log",
+  "toastInfo",
   "toastError"
 ];
 
@@ -111,12 +112,74 @@ export function createFeature({ state, dependencies, hostImports }) {
     });
   }
 
-  async function swipeLatest(direction) {
+  // Match only the host control of the live last message, never markup inside a reply.
+  function nativeRightArrow(index) {
+    const chat = getChatContainer();
+    if (!chat) return null;
+    const selector = '.mes.last_mes[mesid="' + index + '"]';
+    const tail = chat.lastElementChild;
+    const row = tail?.matches(selector) ? tail : chat.querySelector(':scope > ' + selector);
+    return row?.querySelector(':scope > .swipeRightBlock > .swipe_right, :scope > .swipe_right') ?? null;
+  }
+
+  // Only the separate confirmReroll action asks first.
+  let flipping = false;
+  async function swipeLatest(direction, confirmOnly = false) {
+    if (flipping) return false;
     const ctx = getHostContext();
-    if (typeof ctx?.swipe?.to !== 'function') return false;
-    // swipe.to 暴露的是 swipe(event, direction, options)；快速按钮没有可准确声明的宿主来源。
-    await ctx.swipe.to(null, direction, {});
-    return true;
+    const message = ctx?.chat?.at(-1);
+    const right = direction === hostImports.SWIPE_DIRECTION.RIGHT;
+    const count = Array.isArray(message?.swipes) ? message.swipes.length : 0;
+    const current = message?.swipe_id;
+    const identity = getCurrentChatId(ctx);
+    const originalText = message?.mes;
+    if (!message || (!right && direction !== hostImports.SWIPE_DIRECTION.LEFT)) return false;
+    const busy = c => {
+      const generating = typeof c.isGenerating === 'function' ? c.isGenerating() : c.isGenerating;
+      const swipe = typeof c.swipe?.state === 'function' ? c.swipe.state() : c.swipe?.state;
+      return hostImports.isGenerating?.() === true || generating === true || (swipe ?? 'none') !== 'none';
+    };
+    if (busy(ctx)) { dependencies.toastInfo('请等当前生成或翻页结束。'); return false; }
+    const valid = Number.isInteger(current) && current >= 0 && current < count;
+    // A first reply may have no swipes array until the host handles its first right arrow.
+    const first = message.swipes == null && current == null && typeof originalText === 'string' && originalText.trim().length > 0;
+    const atEnd = right && (first || (valid && current === count - 1));
+    if (atEnd && (message.is_user || message.is_system)) return false;
+    if (confirmOnly && !atEnd) {
+      dependencies.toastInfo('仅能在最后一条 AI 回复的末页重抽。');
+      return false;
+    }
+    if (!atEnd && (!valid || count < 2)) {
+      dependencies.toastInfo('没有其他可切换的分支。');
+      return false;
+    }
+    flipping = true;
+    try {
+      if (confirmOnly && !await showHostDialog('CONFIRM', '继续右翻可能让酒馆重新生成正文并消耗模型额度。确认继续？')) return false;
+      // Let the shortcut finish dispatching before the host handles its own click.
+      if (atEnd && !confirmOnly) await Promise.resolve();
+      const live = getHostContext();
+      if (state.lifecycle.instanceDestroyed || live?.chat?.at(-1) !== message || getCurrentChatId(live) !== identity ||
+          (atEnd && (message.mes !== originalText || message.is_user || message.is_system)) ||
+          message.swipe_id !== current || (message.swipes?.length ?? 0) !== count || busy(live)) return false;
+      if (atEnd) {
+        const arrow = nativeRightArrow(live.chat.length - 1);
+        if (arrow) {
+          if (!arrow.isConnected || arrow.matches(':disabled, [disabled], [aria-disabled="true"]') || arrow.closest('[inert]')) return false;
+          // A delegated click has no completion promise. Never retry after dispatch.
+          arrow.click();
+          return true;
+        }
+      }
+      // The previous interface remains the fallback for hosts without the arrow.
+      if (typeof live.swipe?.to !== 'function') {
+        dependencies.toastInfo('当前环境不支持右翻页。');
+        return false;
+      }
+      const options = atEnd ? {} : { forceSwipeId: right ? current + 1 : (current + count - 1) % count };
+      await live.swipe.to(null, direction, options);
+      return true;
+    } finally { flipping = false; }
   }
 
   async function openEditor(mesId) {
@@ -150,6 +213,7 @@ export function createFeature({ state, dependencies, hostImports }) {
 
   async function executeChatJump(mesId) {
     const ctx = getHostContext();
+    if (!Number.isSafeInteger(mesId) || mesId < 0) return false;
     suppressHostJumpFlash();
     try {
       if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {

@@ -1,5 +1,6 @@
 import { normalizeRadialAppearance } from './radial-config.js';
 import { actionIconSvg, actionLiveKind, formatLiveFloor, iconSvg } from './action-catalog.js';
+import { drawPanelArtwork } from './button-icons.js';
 import { resolveIconSource } from './icon-library.js';
 
 export const requiredServices = [];
@@ -95,6 +96,10 @@ export function createSectorIcon(item) {
     path.setAttribute('d', source.path);
     svg.append(path); icon.append(svg);
     return icon;
+  }
+  if (!source && item.action?.type === 'plugin' && item.action.id?.startsWith('ext-local-')) {
+    const panel = globalThis[Symbol.for('st.chat-jumper.buttons.v1')]?.get?.(item.action.id);
+    if (drawPanelArtwork(icon,panel)) return icon;
   }
   const markup = sectorIconSvg(item);
   if (!markup) return null;

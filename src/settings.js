@@ -1,7 +1,9 @@
+import { isPanelId } from './panel-buttons.js';
 import * as constants from './constants.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
+  "listPanelButtons",
   "clamp",
   "normalizeFavoritePreviewMode"
 ];
@@ -11,9 +13,15 @@ export function createFeature({ state, dependencies }) {
   // orientation are device-specific, so they live with the other local geometry.
   function normalizeButtons(stored) {
     const missing = new Map(constants.CONFIGURABLE_BUTTONS.map(def => [def.id, def]));
+    for (const def of dependencies.listPanelButtons()) missing.set(def.id, def);
     const buttons = [];
+    const savedPanels = new Set();
     for (const item of Array.isArray(stored) ? stored : []) {
-      if (!missing.delete(item?.id)) continue;
+      if (isPanelId(item?.id)) {
+        if (savedPanels.has(item.id) || savedPanels.size >= 64) continue;
+        savedPanels.add(item.id);
+        missing.delete(item.id);
+      } else if (!missing.delete(item?.id)) continue;
       buttons.push({ id: item.id, enabled: item.enabled !== false,
         order: Number.isFinite(item.order) ? item.order : buttons.length });
     }

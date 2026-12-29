@@ -28,6 +28,8 @@ index.js → application.js → 功能工厂
 | `settings.js` | localStorage、extensionSettings 读取、校验、默认合并和持久化 |
 | `settings-ui.js` | 扩展设置入口、按需构建的设置对话框和分区导航 |
 | `host.js` | 宿主上下文/事件名兼容、弹窗、聊天滚动容器、swipe/editor/chat-jump API、宿主样式恢复 |
+| `panel-buttons.js`、`button-library.js`、`button-discovery.js`、`button-icons.js` | [面板入口注册、发现与拾取](plugin-buttons.md)、收藏、图标跟随与卸载清理 |
+| `visible-floor.js` | 测量当前阅读楼层，为楼号、头尾对齐和消息按钮提供共同判定 |
 | `navigation.js` | 视口锚点、楼层跳转、即时滚动、可见楼层观察器、快速翻页；`watchCurrentFloor` 是所有“当前楼层”实时展示的唯一订阅源 |
 | `outline.js` | 楼层大纲面板、筛选、分页（只构建当前页的行）、跳转与气泡组原地预览（复用收藏预览的格式化/净化管线）、面板拖动/缩放与日间/夜间主题 |
 | `toolbar-editor.js` | 悬浮条实样编辑器，管理当前所选条和按钮，复用 toolbar 的布局，不绑定真实动作 |

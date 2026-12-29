@@ -12,7 +12,8 @@ export const ACTION_CATALOG = Object.freeze([
   { id: 'recent3', label: '最近第3楼', icon: ['num', 3] },
   { id: 'quickEdit', label: '编辑', icon: 'pencil' },
   { id: 'quickDelete', label: '快速删除', icon: 'trash' },
-  { id: 'quickPage', label: '快速翻页(右)', icon: 'fastForward' },
+  { id: 'quickPage', label: '右翻（末页重抽）', icon: 'fastForward' },
+  { id: 'confirmReroll', label: '末页重抽（需确认）', icon: 'restore' },
   { id: 'quickPageLeft', label: '快速翻页(左)', icon: 'fastBackward' },
   { id: 'showRange', label: '跳转/区间显示', icon: 'range' },
   { id: 'rangePrev', label: '区间上一页', icon: 'chevronLeft' },
@@ -82,5 +83,9 @@ export function iconSvg(icon) {
 export function actionIconSvg(actionRef) {
   if (!actionRef || (actionRef.type && actionRef.type !== 'plugin')) return '';
   const entry = byId.get(typeof actionRef === 'string' ? actionRef : actionRef.id);
-  return entry ? iconSvg(entry.icon) : '';
+  if (entry) return iconSvg(entry.icon);
+  const id = typeof actionRef === 'string' ? actionRef : actionRef.id;
+  if (typeof id !== 'string' || !id.startsWith('ext-')) return '';
+  const panel = globalThis[Symbol.for('st.chat-jumper.buttons.v1')]?.get?.(id);
+  return panel ? iconSvg(panel.icon) : '';
 }

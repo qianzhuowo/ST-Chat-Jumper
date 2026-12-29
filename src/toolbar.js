@@ -1,5 +1,6 @@
 import * as constants from './constants.js';
-import { actionIconSvg, formatLiveFloor } from './action-catalog.js';
+import { drawPanelArtwork } from './button-icons.js';
+import { iconSvg, actionIconSvg, formatLiveFloor } from './action-catalog.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
@@ -17,6 +18,9 @@ export const requiredServices = [
   "closeFavoritesManager",
   "ensureMessageVisibilityObservers",
   "formatRootScalePercent",
+  "mountPanelButtons",
+  "listPanelButtons",
+  "executeShortcutAction",
   "getButtonSettings",
   "getCurrentChatId",
   "getCurrentFloor",
@@ -134,7 +138,8 @@ export function createFeature({ state, dependencies }) {
       <div class="stcj-btn" data-action="recent3" title="最近第3楼（跳到头部）">${actionIconSvg('recent3')}</div>
       <div class="stcj-btn" data-action="recent2" title="最近第2楼（跳到头部）">${actionIconSvg('recent2')}</div>
       <div class="stcj-btn" data-action="recent1" title="最近第1楼（跳到头部）">${actionIconSvg('recent1')}</div>
-      <div class="stcj-btn" data-action="quickPage" title="快速翻页(右)：点击最新楼层的右翻页按钮">${actionIconSvg('quickPage')}</div>
+      <div class="stcj-btn" data-action="quickPage" title="右翻（末页直接重抽，可能消耗模型额度）">${actionIconSvg('quickPage')}</div>
+      <button type="button" class="stcj-btn" data-action="confirmReroll" title="末页重抽（确认后可能请求模型）" aria-label="末页重抽（需确认）">${actionIconSvg('confirmReroll')}</button>
       <div class="stcj-btn" data-action="quickPageLeft" title="快速翻页(左)：点击最新楼层的左翻页按钮">${actionIconSvg('quickPageLeft')}</div>
       <div class="stcj-btn" data-action="showRange" title="跳转/区间显示（输入楼层号或区间）">${actionIconSvg('showRange')}</div>
       <div class="stcj-range-stack stcj-hidden" aria-hidden="true">
@@ -188,7 +193,36 @@ export function createFeature({ state, dependencies }) {
     return bar;
   }
 
+  function syncPanelButtons(bar, preview) {
+    const old = new Map([...bar.querySelectorAll('[data-stcj-panel]')].map(btn => [btn.dataset.action, btn]));
+    for (const panel of dependencies.listPanelButtons()) {
+      const { id, label, icon } = panel;
+      const btn = old.get(id) || document.createElement('button');
+      if (!old.has(id)) {
+        btn.type = 'button';
+        btn.className = 'stcj-btn';
+        btn.dataset.stcjPanel = '';
+        btn.dataset.action = btn.dataset.buttonId = id;
+        if (!preview) bindButton(btn, Number(bar.dataset.barIndex));
+        bar.appendChild(btn);
+      }
+      old.delete(id);
+      if (btn.title !== label) {
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+      }
+      if (drawPanelArtwork(btn,panel)) {
+        if (btn.dataset.icon !== 'original') btn.dataset.icon = 'original';
+      } else if (btn.dataset.icon !== icon) {
+        btn.dataset.icon = icon;
+        btn.innerHTML = iconSvg(icon);
+      }
+    }
+    for (const btn of old.values()) btn.remove();
+  }
+
   function applyBarLayout(bar, preview = false) {
+    syncPanelButtons(bar, preview);
     const settings = barSettings(bar);
     const buttons = dependencies.getButtonSettings(Number(bar.dataset.barIndex));
     const byId = new Map(buttons.map(button => [button.id, button]));
@@ -458,30 +492,38 @@ export function createFeature({ state, dependencies }) {
     /** @type {NodeListOf<HTMLElement>} */
     const btns = root.querySelectorAll('.stcj-btn, .stcj-range-chip-main[data-action]');
 
-    btns.forEach((btn) => {
-      if (btn.dataset.action === 'openRadial') {
-        dependencies.bindRadialLauncher(btn);
-        return;
-      }
+    btns.forEach(btn => bindButton(btn, index));
+  }
 
-      btn.addEventListener('pointerup', async (e) => {
-        // 如果刚刚拖拽，则不触发按钮动作
-        if (!e.isPrimary || e.button !== 0 || state.layout.isDragging || dependencies.shouldSuppressButtonAction()) return;
-        if (btn.classList.contains('stcj-disabled')) return;
+  function bindButton(btn, index) {
+    if (btn.dataset.action === 'openRadial') {
+      dependencies.bindRadialLauncher(btn);
+      return;
+    }
 
-        const rect = btn.getBoundingClientRect();
-        const isPointerInside =
-          e.clientX >= rect.left &&
-          e.clientX <= rect.right &&
-          e.clientY >= rect.top &&
-          e.clientY <= rect.bottom;
-        if (!isPointerInside) return;
+    // Native keyboard/assistive activation has no pointerup. Ignore synthesized pointer clicks.
+    if (btn.tagName === 'BUTTON') btn.addEventListener('click', e => {
+      if (e.detail === 0 && !state.layout.isDragging && !dependencies.shouldSuppressButtonAction())
+        void dependencies.executeShortcutAction({ type: 'plugin', id: btn.dataset.action });
+    });
+    btn.addEventListener('pointerup', async (e) => {
+      // 如果刚刚拖拽，则不触发按钮动作
+      if (!e.isPrimary || e.button !== 0 || state.layout.isDragging || dependencies.shouldSuppressButtonAction()) return;
+      if (btn.classList.contains('stcj-disabled')) return;
 
-        const action = btn.getAttribute('data-action');
-        if (!action) return;
+      const rect = btn.getBoundingClientRect();
+      const isPointerInside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!isPointerInside) return;
 
-        await dependencies.handleAction(action, { index });
-      });
+      const action = btn.getAttribute('data-action');
+      if (!action) return;
+
+      if (btn.hasAttribute('data-stcj-panel')) await dependencies.executeShortcutAction({ type: 'plugin', id: action });
+      else await dependencies.handleAction(action, { index });
     });
   }
 
@@ -528,6 +570,7 @@ export function createFeature({ state, dependencies }) {
         error,
       });
     }
+    const detachPanels = dependencies.mountPanelButtons();
     refreshButtonLayout();
     const finishDrag = attachDrag(root);
     dependencies.bindFavoritesPanel(root);
@@ -545,6 +588,7 @@ export function createFeature({ state, dependencies }) {
 
     // 暴露清理函数
     dependencies.installCleanup(root, onResize, () => {
+      detachPanels();
       finishDrag();
       if (state.layout.resizeRaf !== null) cancelAnimationFrame(state.layout.resizeRaf);
       detachMessageInvalidation?.();

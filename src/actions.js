@@ -24,7 +24,7 @@ export const requiredServices = [
 
 export function createFeature({ state, dependencies }) {
   async function handleAction(action, { index = 0, selectionInfo } = {}) {
-    const lastId = dependencies.getLastMessageId();
+    const lastId = ['recent1', 'recent2', 'recent3'].includes(action) ? dependencies.getLastMessageId() : 0;
 
     switch (action) {
       // 最近 3 楼：统一跳到“头部”
@@ -36,6 +36,8 @@ export function createFeature({ state, dependencies }) {
         return dependencies.jumpToMessage(lastId, 'start');
       case 'quickPage':
         return dependencies.quickFlipLatestMessagePage('right');
+      case 'confirmReroll':
+        return dependencies.quickFlipLatestMessagePage('reroll');
       case 'quickPageLeft':
         return dependencies.quickFlipLatestMessagePage('left');
 

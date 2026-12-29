@@ -82,7 +82,7 @@ export const CONFIGURABLE_BUTTONS = [
     { id: 'recent3',           label: '最近第3楼',          defaultEnabled: true, order: 1 },
     { id: 'recent2',           label: '最近第2楼',          defaultEnabled: true, order: 2 },
     { id: 'recent1',           label: '最近第1楼',          defaultEnabled: true, order: 3 },
-    { id: 'quickPage',         label: '快速翻页(右)',       defaultEnabled: true, order: 4 },
+    { id: 'quickPage',         label: '右翻（末页重抽）',       defaultEnabled: true, order: 4 },
     { id: 'quickPageLeft',     label: '快速翻页(左)',       defaultEnabled: true, order: 5 },
     { id: 'showRange',         label: '跳转/区间显示',      defaultEnabled: true, order: 6 },
     { id: 'toggleOrientation', label: '横/竖布局切换',      defaultEnabled: true, order: 7 },
@@ -98,6 +98,7 @@ export const CONFIGURABLE_BUTTONS = [
     // Needs the Swipe Previewer extension (see action-catalog `requires`).
     { id: 'swipePreview',      label: '分支预览 (Swipe Previewer)', defaultEnabled: false, order: 17 },
     { id: 'openRadial', label: '呼出轮盘', toolbarOnly: true, defaultEnabled: false, order: 18 },
+    { id: 'confirmReroll', label: '末页重抽（需确认）', defaultEnabled: false, order: 19 },
   ];
 
 export const FAVORITES_METADATA_KEY = 'stcjFavorites';
@@ -127,6 +128,9 @@ export const FAVORITES_PREVIEW_MODE_ORDER = [
   ];
 
 export const ICONS = {
+    picture: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>',
+    palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c2.8 0 3-1.9 2-3.3-1.2-1.9.1-3.7 2.4-3.7H18c5.8 0 3.4-11-6-11Z"/><circle cx="7" cy="12" r=".8"/><circle cx="10" cy="8" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>',
+    nib: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m3 21 3-12 8-3 4 4-3 8-12 3Zm11-15 3-3 4 4-3 3M3 21l7-7"/><circle cx="11" cy="13" r="1.5"/></svg>',
     radial: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6m0 6v6M4.2 7.5l5.2 3m5.2 3 5.2 3m0-9-5.2 3m-5.2 3-5.2 3"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
     minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>',

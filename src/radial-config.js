@@ -81,6 +81,8 @@ export function normalizeRadialConfig(raw) {
       if (typeof i.submenu === 'string') s.submenu = i.submenu.slice(0, 40);
       // A parent cell may hold its own action in addition to its child group.
       if (i.action && typeof i.action.type === 'string' && typeof i.action.id === 'string') s.action = { type: i.action.type.slice(0, 40), id: i.action.id.slice(0, 100) };
+      // Update only the old automatic label. Keep custom names and slot positions.
+      if (s.action?.type === 'plugin' && s.action.id === 'quickPage' && s.label === '下一分支（不生成）') s.label = '右翻（末页重抽）';
       const target = toolbarTarget(i.action);
       if (target !== undefined) s.action.target = target;
       // Per-cell label visibility; when absent, cells with an action show their name.

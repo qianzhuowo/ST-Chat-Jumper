@@ -26,7 +26,7 @@ export function createFeature({ dependencies }) {
     const action = actions.get(`${ref?.type}:${ref?.id}`);
     return !!action && (!action.requires || !!requirements[action.requires]?.());
   }
-  async function executeShortcutAction(ref, selectionInfo) {
+  async function executeShortcutAction(ref, selectionInfo, heldRow) {
     const action = actions.get(`${ref?.type}:${ref?.id}`);
     if (!action) { dependencies.toastInfo('此轮盘动作尚未注册或不可用'); return false; }
     // Never let a stale target fall through to the current (or, for delete, last) floor.
@@ -42,9 +42,14 @@ export function createFeature({ dependencies }) {
         dependencies.toastInfo('当前设备未启用第 ' + (index + 1) + ' 条悬浮条。');
         return false;
       }
+      if (heldRow && action.type === 'plugin' && ['ext-tuiqiao-lens','ext-baibai-tag'].includes(action.id)) {
+        const row = heldRow();
+        if (!row) { dependencies.toastInfo('未能确认长按的消息，请在目标楼层重新长按。'); return false; }
+        return (await action.execute({ row })) !== false;
+      }
       if (index !== undefined) await action.execute({ index });
       else if (usesSelection) await action.execute({ selectionInfo });
-      else await action.execute();
+      else return (await action.execute()) !== false;
       return true;
     }
     catch (error) { console.warn('[STCJ] Shortcut action failed', error); dependencies.toastInfo('轮盘动作执行失败，请检查当前聊天状态'); return false; }

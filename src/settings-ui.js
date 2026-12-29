@@ -1,3 +1,4 @@
+import { isPanelId } from './panel-buttons.js';
 import { RADIAL_CONFIG_VERSION } from './radial-config.js';
 import { mountToolbarEditor } from './toolbar-editor.js';
 import * as constants from './constants.js';
@@ -8,7 +9,9 @@ export const requiredServices = [
   "createToolbarPreview",
   "formatRootScalePercent",
   "mountRadialSettings",
+  "showButtonLibrary",
   "cancelRadial",
+  "listPanelButtons",
   "getButtonSettings",
   "getChatContainer",
   "getRangeContext",
@@ -37,10 +40,12 @@ export const requiredServices = [
 export function createFeature({ state, dependencies }) {
   // A button whose action drives another extension can only be enabled while it is available.
   function isButtonAvailable(btnId) {
+    if (isPanelId(btnId)) return dependencies.isShortcutActionAvailable({ type: 'plugin', id: btnId });
     return !findCatalogAction(btnId)?.requires || dependencies.isShortcutActionAvailable({ type: 'plugin', id: btnId });
   }
 
   function getButtonLabel(btnId) {
+    if (isPanelId(btnId)) return dependencies.listPanelButtons().find(p => p.id === btnId)?.label || btnId;
     const def = constants.CONFIGURABLE_BUTTONS.find(b => b.id === btnId);
     return def ? def.label : btnId;
   }
@@ -108,6 +113,7 @@ export function createFeature({ state, dependencies }) {
               <button type="button" role="tab" data-settings-page="appearance" aria-label="外观与形态" title="外观与形态"><span aria-hidden="true">◌</span><b>外观与形态</b></button>
               <button type="button" role="tab" data-settings-page="actions" aria-label="扇区与动作" title="扇区与动作"><span aria-hidden="true">▤</span><b>扇区与动作</b></button>
               <button type="button" role="tab" data-settings-page="toolbar" aria-label="悬浮条与导航" title="悬浮条与导航"><span aria-hidden="true">↕</span><b>悬浮条与导航</b></button>
+              <button type="button" role="tab" data-settings-page="buttons" aria-label="插件按钮" title="插件按钮"><span aria-hidden="true">⊞</span><b>插件按钮</b></button>
               <button type="button" role="tab" data-settings-page="schemes" aria-label="方案与备份" title="方案与备份"><span aria-hidden="true">▦</span><b>方案与备份</b></button>
               <button type="button" role="tab" data-settings-page="about" aria-label="关于与致谢" title="关于与致谢"><span aria-hidden="true">ⓘ</span><b>关于与致谢</b></button>
             </nav>
@@ -124,6 +130,7 @@ export function createFeature({ state, dependencies }) {
             </div>
           </aside>
           <div class="stcj-settings-window-body">
+            <section class="stcj-settings-page" data-stcj-page="buttons" id="stcj-page-buttons" hidden></section>
             <section class="stcj-settings-page" data-stcj-page="toolbar" id="stcj-page-toolbar" hidden></section>
             <div id="stcj-radial-settings-mount"></div>
           </div>
@@ -168,6 +175,7 @@ export function createFeature({ state, dependencies }) {
       tabs.forEach(tab => { const selected = tab.dataset.settingsPage === id; tab.classList.toggle('is-active', selected); tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1; });
       pages.forEach(page => { page.hidden = page.dataset.stcjPage !== id; });
       showRadialPage(id);
+      if (id === 'buttons') dependencies.showButtonLibrary(dialog.querySelector('#stcj-page-buttons'), showRadialPage);
       if (id === 'toolbar') {
         editor ??= buildToolbarPage(toolbar);
         editor.refresh();
