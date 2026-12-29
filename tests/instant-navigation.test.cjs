@@ -35,17 +35,17 @@ for (const behavior of [undefined, 'auto', 'instant']) {
         assert.equal(calls.scroll[0].top, 850);
     });
 }
-test('recent mounted favorite jumps instantly without loading or rebuilding messages', async () => {
+test('mounted favorite jumps instantly without loading or rebuilding messages', async () => {
     const { context, calls } = harness();
-    assert.equal(await context.jumpToFavoriteItemFromRecentList({ id: 'favorite' }), true);
+    assert.equal(await context.jumpToFavoriteItem({ id: 'favorite' }), true);
     assert.equal(calls.scroll[0].behavior, 'instant');
     assert.equal(calls.ranges.length, 0);
     assert.equal(calls.loads.length, 0);
 });
-test('recent unmounted favorite retains the manager loading path', async () => {
+test('unmounted favorite loads the surrounding range', async () => {
     const { context, calls } = harness();
-    context.document.querySelector = () => null;
-    assert.equal(await context.jumpToFavoriteItemFromRecentList({ id: 'favorite' }), true);
+    context.getMessageElement = () => null;
+    assert.equal(await context.jumpToFavoriteItem({ id: 'favorite' }), true);
     assert.deepEqual(calls.ranges, ['20']);
 });
 test('unmounted message is loaded by the host then aligned instantly', async () => {

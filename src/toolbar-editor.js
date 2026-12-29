@@ -38,6 +38,7 @@ export function mountToolbarEditor(host, {
           <button type="button" class="stcj-bars-remove">从本条移除</button>
         </div>
         <div class="stcj-bars-caption"><b>添加按钮</b><span class="stcj-bars-insert-hint"></span></div>
+        <input type="search" class="text_pole stcj-button-search" placeholder="搜索按钮、QR 集合或脚本" aria-label="搜索可添加按钮">
         <div class="stcj-bars-palette"></div>
       </div>
     </div>`;
@@ -51,6 +52,12 @@ export function mountToolbarEditor(host, {
   const track = find('.stcj-bars-track');
   const label = find('.stcj-bars-label');
   const palette = find('.stcj-bars-palette');
+  const search = find('.stcj-button-search');
+  function filterButtons() {
+    const query = search.value.trim().toLowerCase();
+    for (const button of palette.children) button.hidden = !button.textContent.toLowerCase().includes(query);
+  }
+  search.addEventListener('input', filterButtons);
   const position = find('#stcj-toolbar-position');
   const earlier = find('[data-step="-1"]'), later = find('[data-step="1"]');
   const remove = find('.stcj-bars-remove');
@@ -71,7 +78,7 @@ export function mountToolbarEditor(host, {
     remove.disabled = position.disabled = at < 0;
     label.textContent = id ? getButtonLabel(id) : '请先添加一个按钮';
     bar.querySelector('[aria-pressed="true"][data-button-id]')?.setAttribute('aria-pressed', 'false');
-    const current = id && bar.querySelector(`[data-button-id="${id}"]`);
+    const current = id && bar.querySelector(`[data-button-id="${CSS.escape(id)}"]`);
     if (!current) return;
     current.setAttribute('aria-pressed', 'true');
     if (focus) current.focus({ preventScroll: true });
@@ -123,6 +130,7 @@ export function mountToolbarEditor(host, {
     }
     find('.stcj-bars-summary').textContent = `条 ${index + 1} · ${shown.length} 个按钮`;
     find('.stcj-bars-insert-hint').textContent = shown.length ? '插在选中项之后' : '点按添加';
+    filterButtons();
     if (!palette.childElementCount) palette.textContent = '已添加全部按钮';
 
     bar = createToolbarPreview(index);

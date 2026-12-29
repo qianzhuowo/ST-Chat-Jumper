@@ -1,7 +1,9 @@
+import { renderMessageBlocks } from './render-message.js';
 import * as constants from './constants.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
+  "getHostContext", "toastInfo",
   "alignCurrentMessage",
   "getAnchorMesId",
   "getLastMessageId",
@@ -27,6 +29,8 @@ export function createFeature({ state, dependencies }) {
     const lastId = dependencies.getLastMessageId();
 
     switch (action) {
+      case 'render':
+        return renderMessageBlocks(dependencies.getHostContext(), selectionInfo, dependencies.toastInfo);
       // 最近 3 楼：统一跳到“头部”
       case 'recent3':
         return dependencies.jumpToMessage(lastId - 2, 'start');

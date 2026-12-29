@@ -4,7 +4,7 @@ import * as constants from './constants.js';
 export const requiredServices = [
   "addFavorite",
   "applyFavoritePanelPosition",
-  "captureWindowScroll",
+  "getMessageElement",
   "closeFavoriteQuickMenu",
   "ensureFavoriteResolved",
   "formatFloorLabel",
@@ -15,8 +15,7 @@ export const requiredServices = [
   "listenChatSurface",
   "removeFavoriteById",
   "resolveFavoriteTarget",
-  "restoreWindowScrollStable",
-  "scrollMessageInChat",
+  "jumpToMessage",
   "showFloorRange",
   "showHostDialog",
   "styleChatFrames",
@@ -60,36 +59,17 @@ export function createFeature({ state, dependencies }) {
     return removed;
   }
 
-  async function jumpToFavoriteItemFromRecentList(item) {
-    if (!item) return false;
-    const resolution = dependencies.ensureFavoriteResolved(item, dependencies.resolveFavoriteTarget(item));
-    if (!resolution?.message || resolution.status === 'missing') {
-      dependencies.toastWarn('未能在当前聊天中定位到该收藏对应的楼层。');
-      return false;
-    }
-    const existingEl = document.querySelector(`#chat .mes[mesid="${resolution.mesId}"]`);
-    if (!existingEl) {
-      return jumpToFavoriteItem(item, 'start');
-    }
-
-    const targetEl = document.querySelector(`#chat .mes[mesid="${resolution.mesId}"]`) || existingEl;
-    const winPos = dependencies.captureWindowScroll();
-    dependencies.scrollMessageInChat(targetEl, 'start', 'instant');
-    dependencies.restoreWindowScrollStable(winPos);
-    return true;
-  }
-
   async function jumpToFavoriteItem(item, block = 'start') {
-    void block;
     if (!item) return false;
     const resolution = dependencies.ensureFavoriteResolved(item, dependencies.resolveFavoriteTarget(item));
     if (!resolution?.message || resolution.status === 'missing') {
       dependencies.toastWarn('未能在当前聊天中定位到该收藏对应的楼层。');
       return false;
     }
-    const jumped = await dependencies.showFloorRange(String(resolution.mesId));
-    if (!jumped) return false;
-    return true;
+    if (dependencies.getMessageElement(resolution.mesId)) {
+      return dependencies.jumpToMessage(resolution.mesId, block);
+    }
+    return dependencies.showFloorRange(String(resolution.mesId));
   }
 
   function setFavPanelOpen(open, index = 0) {
@@ -263,5 +243,5 @@ export function createFeature({ state, dependencies }) {
     detach?.();
   }
 
-  return { promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItemFromRecentList, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, attachPinPickListeners, detachPinPickListeners };
+  return { promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, attachPinPickListeners, detachPinPickListeners };
 }

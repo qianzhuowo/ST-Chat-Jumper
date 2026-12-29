@@ -3,4 +3,6 @@ import { messageFormatting as coreMessageFormatting, messageEdit } from '../../.
 import { SWIPE_DIRECTION } from '../../../constants.js';
 import { createApplication } from './src/application.js';
 
-createApplication({ coreMessageFormatting, messageEdit, SWIPE_DIRECTION }).start();
+const app = createApplication({ coreMessageFormatting, messageEdit, SWIPE_DIRECTION });
+app.start();
+app.services.publishButtonApi();

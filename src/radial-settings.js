@@ -447,7 +447,7 @@ export function createFeature({ dependencies }) {
     let editor;
     // Actions whose host extension is missing are not offered (a saved cell keeps its reference).
     // Read per render: host extensions may finish loading after this dialog is mounted.
-    const availableActions = () => dependencies.listShortcutActions().filter(action => dependencies.isShortcutActionAvailable(action));
+    const availableActions = () => dependencies.listShortcutActions().filter(action => action.type !== 'plugin' || dependencies.isShortcutActionAvailable(action));
     function renderCenterInspector() {
       const box = card(editor); box.dataset.centerInspector = 'true';
       const head = element('div', 'stcj-inspector-head'); box.append(head);
@@ -512,8 +512,9 @@ export function createFeature({ dependencies }) {
         field(inspector, '动作类型', { value: type, choices: typeChoices, onChange: v => mutateSelected('修改动作类型', selected => {
           const first = actions.find(a => a.type === v);
           if (v !== 'empty' && !first) throw new Error('该动作类型暂无可用动作；未修改配置');
+          const previous = actions.find(a => a.type === selected.action?.type && a.id === selected.action?.id);
           delete selected.action;
-          if (first) { selected.action = { type: first.type, id: first.id }; if (!selected.label || selected.label === '未设置') selected.label = first.label; selected.showLabel = true; }
+          if (first) { selected.action = { type: first.type, id: first.id }; if (!selected.label || selected.label === '未设置' || selected.label === previous?.label) selected.label = first.label; selected.showLabel = true; }
           else if (!selected.submenu) selected.showLabel = false;
         }) });
         if (item.action) {

@@ -80,7 +80,7 @@ export function normalizeRadialConfig(raw) {
       if (typeof i.color === 'string' && COLOR_RE.test(i.color)) s.color = i.color;
       if (typeof i.submenu === 'string') s.submenu = i.submenu.slice(0, 40);
       // A parent cell may hold its own action in addition to its child group.
-      if (i.action && typeof i.action.type === 'string' && typeof i.action.id === 'string') s.action = { type: i.action.type.slice(0, 40), id: i.action.id.slice(0, 100) };
+      if (i.action && typeof i.action.type === 'string' && typeof i.action.id === 'string') s.action = { type: i.action.type.slice(0, 40), id: i.action.id.slice(0, i.action.type === 'qr' ? 1024 : 100) };
       const target = toolbarTarget(i.action);
       if (target !== undefined) s.action.target = target;
       // Per-cell label visibility; when absent, cells with an action show their name.

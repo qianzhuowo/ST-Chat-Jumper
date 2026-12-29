@@ -3176,3 +3176,6 @@ body.stcj-pin-mode #stcj-root .stcj-btn.stcj-pin {
 }
 #stcj-outline-preview.stcj-theme-light .stcj-outline-bubble:hover { background: rgba(2, 132, 199, 0.08); }
 #stcj-outline-preview.stcj-theme-light .stcj-outline-bubble-body { color: #1e293b; }
+.stcj-bars-palette { max-height: 32vh; overflow-y: auto; }
+#stcj-settings-window .stcj-bars-palette [hidden] { display: none; }
+.stcj-provider i { pointer-events: none; font-size: 16px; }

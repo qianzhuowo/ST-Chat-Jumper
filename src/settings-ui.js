@@ -1,6 +1,8 @@
+import { mountScriptButtons } from './script-buttons.js';
 import { RADIAL_CONFIG_VERSION } from './radial-config.js';
 import { mountToolbarEditor } from './toolbar-editor.js';
 import * as constants from './constants.js';
+import { isProviderButton } from './provider-buttons.js';
 import { findCatalogAction } from './action-catalog.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
@@ -18,7 +20,7 @@ export const requiredServices = [
   "getToolbarCount",
   "getToolbarEntryPlacement",
   "getToolbarTheme",
-  "isShortcutActionAvailable",
+  "isShortcutActionAvailable", "listShortcutActions",
   "log",
   "refreshButtonLayout",
   "saveButtonSettings",
@@ -249,12 +251,27 @@ export function createFeature({ state, dependencies }) {
         </div>
       </div>
     `;
+    const providers = new Map();
     const editor = mountToolbarEditor(page.querySelector('.stcj-bar-editor'), {
-      getButtonLabel, isButtonAvailable,
+      getButtonLabel: id => providers.get(id) || getButtonLabel(id), isButtonAvailable,
       getBar: index => state.layout.settings.bars[index],
       getToolbarCount: dependencies.getToolbarCount,
       setToolbarCount: dependencies.setToolbarCount,
-      getButtonSettings: dependencies.getButtonSettings,
+      getButtonSettings(index) {
+        providers.clear();
+        const buttons = dependencies.getButtonSettings(index);
+        const saved = new Set(buttons.map(b => b.id));
+        for (const action of dependencies.listShortcutActions()) {
+          const id = action.type + ':' + action.id;
+          if (!isProviderButton(id)) continue;
+          providers.set(id, action.type === 'qr' ? action.label : (action.type === 'script' ? '脚本 · ' : '扩展 · ') + action.label);
+          if (!saved.has(id)) buttons.push({ id, enabled: false, order: buttons.length });
+        }
+        for (const { id } of buttons) {
+          if (isProviderButton(id) && !providers.has(id)) providers.set(id, '已失效：' + id);
+        }
+        return buttons;
+      },
       getRootScalePercent: dependencies.getRootScalePercent,
       createToolbarPreview: dependencies.createToolbarPreview,
       updateToolbar: dependencies.updateToolbar,
@@ -330,6 +347,10 @@ export function createFeature({ state, dependencies }) {
       });
     }
 
+    mountScriptButtons(page, () => {
+      dependencies.refreshButtonLayout();
+      editor.refresh();
+    });
     return editor;
   }
 

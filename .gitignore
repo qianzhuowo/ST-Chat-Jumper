@@ -8,8 +8,6 @@ node_modules/
 .pnp.*
 
 # Generated builds and tool caches. Native ESM source in src/ must be tracked.
-/dist/
-/build/
 /out/
 /release/
 /artifacts/
@@ -27,7 +25,25 @@ __pycache__/
 .eslintcache
 *.tsbuildinfo
 
+# Nested build output and local package stores.
+dist/
+build/
+.pnpm/
+.turbo/
+.rollup.cache/
+*.tar.gz
+
 # Generated test/coverage reports and browser artifacts.
+playwright/.profiles/
+allure-results/
+allure-report/
+*.trace.zip
+*.junit.xml
+/*.local.*
+/*.smoke.*
+/*.cdp.*
+/*-results.*
+/*-audit.json
 coverage/
 .nyc_output/
 test-results/
@@ -55,6 +71,10 @@ playwright/.auth/
 # This also excludes test JSON, screenshots, logs and validation output.
 /tests/*
 !/tests/*.test.cjs
+/tests/*-live.test.cjs
+/tests/*-local.test.cjs
+/tests/*-smoke.test.cjs
+/tests/*-cdp.test.cjs
 /tests/*.local.test.cjs
 /tests/*.live.test.cjs
 /tests/*.smoke.test.cjs

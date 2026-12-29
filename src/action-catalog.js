@@ -10,6 +10,7 @@ export const ACTION_CATALOG = Object.freeze([
   { id: 'recent1', label: '最新楼', icon: ['num', 1] },
   { id: 'recent2', label: '最近第2楼', icon: ['num', 2] },
   { id: 'recent3', label: '最近第3楼', icon: ['num', 3] },
+  { id: 'render', label: '渲染前端界面', icon: 'eye' },
   { id: 'quickEdit', label: '编辑', icon: 'pencil' },
   { id: 'quickDelete', label: '快速删除', icon: 'trash' },
   { id: 'quickPage', label: '快速翻页(右)', icon: 'fastForward' },
@@ -50,6 +51,9 @@ export function toolbarTarget(ref) {
 export const ACTION_TYPES = Object.freeze({
   empty: { label: '空动作' },
   plugin: { label: '插件动作' },
+  external: { label: '第三方按钮' },
+  qr: { label: '快捷回复 (QR)' },
+  script: { label: '自定义脚本' },
 });
 export function actionTypeOf(item) {
   if (item?.action) return item.action.type || 'plugin';

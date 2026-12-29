@@ -1,3 +1,4 @@
+import { isProviderButton } from './provider-buttons.js';
 import * as constants from './constants.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
@@ -13,7 +14,10 @@ export function createFeature({ state, dependencies }) {
     const missing = new Map(constants.CONFIGURABLE_BUTTONS.map(def => [def.id, def]));
     const buttons = [];
     for (const item of Array.isArray(stored) ? stored : []) {
-      if (!missing.delete(item?.id)) continue;
+      if (!missing.delete(item?.id)) {
+        // Keep a configured reference across late provider loading, not its code or metadata.
+        if (!isProviderButton(item?.id) || !item.enabled || buttons.some(b => b.id === item.id)) continue;
+      }
       buttons.push({ id: item.id, enabled: item.enabled !== false,
         order: Number.isFinite(item.order) ? item.order : buttons.length });
     }

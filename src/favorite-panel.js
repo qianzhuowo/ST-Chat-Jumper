@@ -15,7 +15,7 @@ export const requiredServices = [
   "getFavoriteStatusDescription",
   "getFavoriteStatusLabel",
   "getRecentFavoriteItems",
-  "jumpToFavoriteItemFromRecentList",
+  "jumpToFavoriteItem",
   "normalizeRootScale",
   "openFavoritesManager",
   "resolveFavoriteTarget",
@@ -569,7 +569,7 @@ export function createFeature({ state, dependencies }) {
 
       e.preventDefault();
       e.stopPropagation();
-      await dependencies.jumpToFavoriteItemFromRecentList(favoriteItem);
+      await dependencies.jumpToFavoriteItem(favoriteItem);
     });
   }
 

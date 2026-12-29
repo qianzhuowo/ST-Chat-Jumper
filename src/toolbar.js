@@ -1,3 +1,4 @@
+import { isProviderButton, providerRef, buttonGlyph } from './provider-buttons.js';
 import * as constants from './constants.js';
 import { actionIconSvg, formatLiveFloor } from './action-catalog.js';
 
@@ -24,7 +25,7 @@ export const requiredServices = [
   "getRootScaleSliderProgress",
   "getToolbarCount",
   "getToolbarTheme",
-  "handleAction",
+  "getSelectionInfo", "handleAction", "executeShortcutAction", "listShortcutActions",
   "installCleanup",
   "installRadialGestures",
   "isButtonAvailable",
@@ -157,6 +158,7 @@ export function createFeature({ state, dependencies }) {
       <div class="stcj-btn" data-action="quickDelete" title="快速删除：选中某楼文字则删除该楼；无选中则删除最新楼层">${actionIconSvg('quickDelete')}</div>
       <div class="stcj-btn stcj-floor-indicator" data-action="currentFloor" title="当前楼层"><span class="stcj-floor-mark" aria-hidden="true">#</span><span class="stcj-floor-value">—</span></div>
       <div class="stcj-btn" data-action="toggleOutline" title="楼层大纲：按楼层浏览、跳转与原地预览">${actionIconSvg('toggleOutline')}</div>
+      <div class="stcj-btn" data-action="render" title="渲染选中楼层或屏幕中的前端代码块（仅用于可信内容）">${actionIconSvg('render')}</div>
       <div class="stcj-btn" data-action="swipePreview" title="分支预览：选中某楼文字则打开该楼的 Swipe 预览；无选中则打开当前楼层">${actionIconSvg('swipePreview')}</div>
 
       <div class="stcj-pin-group">
@@ -192,6 +194,20 @@ export function createFeature({ state, dependencies }) {
     const settings = barSettings(bar);
     const buttons = dependencies.getButtonSettings(Number(bar.dataset.barIndex));
     const byId = new Map(buttons.map(button => [button.id, button]));
+    for (const old of bar.querySelectorAll('.stcj-provider')) old.remove();
+    const configured = buttons.filter(b => isProviderButton(b.id));
+    if (configured.length) {
+      const actions = new Map(dependencies.listShortcutActions().map(a => [a.type + ':' + a.id, a]));
+      for (const { id } of configured) {
+        const action = actions.get(id);
+        const node = document.createElement('div');
+        node.className = 'stcj-btn stcj-provider';
+        node.dataset.buttonId = node.dataset.action = id;
+        node.title = action?.label || '已失效：' + id;
+        node.append(buttonGlyph(action));
+        bar.append(node);
+      }
+    }
     const horizontal = settings.orientation === 'horizontal';
     // Never strand a collapsed toolbar when its expand button has been disabled.
     const collapsed = settings.collapsed && !preview && byId.get('toggleCollapse').enabled;
@@ -455,33 +471,40 @@ export function createFeature({ state, dependencies }) {
   }
 
   function bindButtons(root, index) {
-    /** @type {NodeListOf<HTMLElement>} */
-    const btns = root.querySelectorAll('.stcj-btn, .stcj-range-chip-main[data-action]');
-
-    btns.forEach((btn) => {
-      if (btn.dataset.action === 'openRadial') {
-        dependencies.bindRadialLauncher(btn);
-        return;
+    let renderSelection;
+    root.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      renderSelection = null;
+      if (e.target.closest('[data-action="render"]')) {
+        renderSelection = dependencies.getSelectionInfo();
+        e.preventDefault();
       }
+    });
+    dependencies.bindRadialLauncher(root.querySelector('[data-action="openRadial"]'));
+    root.addEventListener('pointercancel', () => { renderSelection = null; });
+    root.addEventListener('pointerup', async (e) => {
+      const selection = renderSelection;
+      if (e.isPrimary) renderSelection = null;
+      const btn = e.target.closest('.stcj-btn, .stcj-range-chip-main[data-action]');
+      if (!btn || btn.dataset.action === 'openRadial') return;
+      // 如果刚刚拖拽，则不触发按钮动作
+      if (!e.isPrimary || e.button !== 0 || state.layout.isDragging || dependencies.shouldSuppressButtonAction()) return;
+      if (btn.classList.contains('stcj-disabled')) return;
 
-      btn.addEventListener('pointerup', async (e) => {
-        // 如果刚刚拖拽，则不触发按钮动作
-        if (!e.isPrimary || e.button !== 0 || state.layout.isDragging || dependencies.shouldSuppressButtonAction()) return;
-        if (btn.classList.contains('stcj-disabled')) return;
+      const rect = btn.getBoundingClientRect();
+      const isPointerInside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!isPointerInside) return;
 
-        const rect = btn.getBoundingClientRect();
-        const isPointerInside =
-          e.clientX >= rect.left &&
-          e.clientX <= rect.right &&
-          e.clientY >= rect.top &&
-          e.clientY <= rect.bottom;
-        if (!isPointerInside) return;
+      const action = btn.getAttribute('data-action');
+      if (!action) return;
 
-        const action = btn.getAttribute('data-action');
-        if (!action) return;
-
-        await dependencies.handleAction(action, { index });
-      });
+      if (action === 'render') await dependencies.executeShortcutAction({ type: 'plugin', id: action }, selection);
+      else if (isProviderButton(action)) await dependencies.executeShortcutAction(providerRef(action));
+      else await dependencies.handleAction(action, { index });
     });
   }
 

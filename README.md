@@ -61,6 +61,29 @@ SillyTavern 悬浮跳转条/轮盘插件，提供快捷楼层导航、快速编�
 
 手机上可在实样编辑器中添加「呼出轮盘」，选中文字后直接点它，不必长按正文。
 
+## 历史楼层渲染与自定义按钮
+
+在「悬浮条与导航」搜索按钮并添加，或者在轮盘编辑器选中格子后设置「动作类型 → 执行动作」。新按钮默认不改变已有布局。
+
+- **渲染前端界面**（插件动作）：收藏跳转优先滚动到已挂载楼层。需要补渲染时，选中单楼文字再点按钮；不选则处理聊天视口内的前端代码块。只对可信内容使用，渲染可能运行卡片脚本。跳转本身不会主动执行历史代码。
+- 小白X 通过其单块接口渲染 HTML，之后仍可能被渲染器回收。酒馆助手按楼层请求刷新，仍受「激活楼层」限制，不能强制渲染范围外的楼层。两者同时可用时询问本次使用哪个。TT 强制托管模式下不直接挂载 iframe，可改用收藏预览。
+- **快捷回复 (QR)**：从宿主获取各集合的非隐藏按钮。按集合名和数字 ID 执行，不复制脚本。集合更名或条目删除后需要重新选择。
+- **自定义脚本**：在「悬浮条与导航 → STscript 按钮」新增、修改、删除或导入导出 JSON。导入为追加，先预览再确认，不自动运行。请检查脚本内容，命令可能发送消息或修改数据。
+- **第三方按钮**：其他扩展可用下方接口注册。ID 使用稳定的 `扩展名.动作名`（英文、数字、短横线或下划线），不得重复。回调不接收聊天选区，布局只保存引用。卸载时调用返回的注销函数。
+
+```js
+let unregister;
+function attach() {
+  unregister = window.STChatJumper.registerButton({
+    id: 'my-tools.open', label: '打开工具', icon: 'fa-solid fa-wrench',
+    execute: () => openMyToolsPanel(), // 替换成自己扩展中的函数
+  });
+}
+if (window.STChatJumper) attach();
+else window.addEventListener('stcj:ready', attach, { once: true });
+// 扩展停用时：window.removeEventListener('stcj:ready', attach); unregister?.();
+```
+
 ## 悬浮条与导航
 
 在 SillyTavern / TauriTavern 的 **扩展设置 → ST Chat Jumper → 悬浮条与导航** 中：

@@ -98,6 +98,7 @@ export const CONFIGURABLE_BUTTONS = [
     // Needs the Swipe Previewer extension (see action-catalog `requires`).
     { id: 'swipePreview',      label: '分支预览 (Swipe Previewer)', defaultEnabled: false, order: 17 },
     { id: 'openRadial', label: '呼出轮盘', toolbarOnly: true, defaultEnabled: false, order: 18 },
+    { id: 'render', label: '渲染前端界面', defaultEnabled: false, order: 19 },
   ];
 
 export const FAVORITES_METADATA_KEY = 'stcjFavorites';
