@@ -1,6 +1,7 @@
+import { qrPicker } from './quick-replies.js';
 // Dialog-local UI state only. The toolbar service owns both real bars and preview markup.
 export function mountToolbarEditor(host, {
-  getBar, getToolbarCount, setToolbarCount, getButtonSettings, persistButtons, updateToolbar,
+  pickIcon, removePicked, getBar, getToolbarCount, setToolbarCount, getButtonSettings, persistButtons, updateToolbar,
   createToolbarPreview, getRootScalePercent, getButtonLabel, isButtonAvailable, status,
 }) {
   host.innerHTML = `
@@ -31,14 +32,15 @@ export function mountToolbarEditor(host, {
         <div class="stcj-bars-selection">
           <strong class="stcj-bars-label" aria-live="polite"></strong>
           <div class="stcj-bars-move">
-            <button type="button" data-step="-1" aria-label="向前移动一位"></button>
+            <button type="button" class="stcj-bars-icon" title="选择图标" aria-label="选择图标"></button>
             <select id="stcj-toolbar-position" aria-label="移动到指定位置"></select>
+            <button type="button" data-step="-1" aria-label="向前移动一位"></button>
             <button type="button" data-step="1" aria-label="向后移动一位"></button>
           </div>
           <button type="button" class="stcj-bars-remove">从本条移除</button>
         </div>
         <div class="stcj-bars-caption"><b>添加按钮</b><span class="stcj-bars-insert-hint"></span></div>
-        <input type="search" class="text_pole stcj-button-search" placeholder="搜索按钮、QR 集合或脚本" aria-label="搜索可添加按钮">
+        <input type="search" class="text_pole stcj-button-search" placeholder="搜索按钮" aria-label="搜索可添加按钮">
         <div class="stcj-bars-palette"></div>
       </div>
     </div>`;
@@ -51,6 +53,19 @@ export function mountToolbarEditor(host, {
   const stage = find('.stcj-bars-stage');
   const track = find('.stcj-bars-track');
   const label = find('.stcj-bars-label');
+  const iconButton = find('.stcj-bars-icon');
+  iconButton.onclick = () => {
+    const item = shown.find(b => b.id === selected);
+    if (!item) return;
+    pickIcon(item, '跟随按钮（默认）', iconId => {
+      const latest = getButtonSettings(index);
+      const target = latest.find(b => b.id === item.id);
+      if (!target) return;
+      if (iconId) target.iconId = iconId; else delete target.iconId;
+      buttons = latest;
+      saveButtons(iconId ? '已修改图标' : '已恢复默认图标');
+    }, '选择悬浮条按钮图标');
+  };
   const palette = find('.stcj-bars-palette');
   const search = find('.stcj-button-search');
   function filterButtons() {
@@ -71,6 +86,8 @@ export function mountToolbarEditor(host, {
   // Reveal the selection within this scrollport only, never scroll the dialog or the chat.
   function select(id, focus = false) {
     selected = id;
+    iconButton.disabled = !id;
+    iconButton.replaceChildren();
     const at = shown.findIndex(b => b.id === id);
     position.value = String(at);
     earlier.disabled = at < 1;
@@ -80,6 +97,8 @@ export function mountToolbarEditor(host, {
     bar.querySelector('[aria-pressed="true"][data-button-id]')?.setAttribute('aria-pressed', 'false');
     const current = id && bar.querySelector(`[data-button-id="${CSS.escape(id)}"]`);
     if (!current) return;
+    const glyph = current.querySelector('.stcj-bar-override') || current.querySelector('svg, i, .stcj-floor-mark');
+    iconButton.append(glyph?.cloneNode(true) || '✎');
     current.setAttribute('aria-pressed', 'true');
     if (focus) current.focus({ preventScroll: true });
     const bounds = stage.getBoundingClientRect(), item = current.getBoundingClientRect();
@@ -120,18 +139,31 @@ export function mountToolbarEditor(host, {
         option.textContent = `${shown.length + 1} · ${name}`;
         position.append(option);
         shown.push(button);
-      } else {
+      } else if (!id.startsWith('qr:') && !id.startsWith('script:')) {
         const add = document.createElement('button');
         add.type = 'button'; add.dataset.addButton = id; add.disabled = !available;
-        add.textContent = available ? `＋ ${name}` : `${name} · 未检测到扩展`;
+        add.textContent = available ? name : `${name} · 未检测到扩展`;
         if (id === 'openRadial') add.title = '请先在「触发与安全」启用快捷轮盘';
-        palette.append(add);
+        if (available && id.startsWith('external:dom:')) {
+          const group = document.createElement('span');
+          group.className = 'stcj-picked-option';
+          const cancel = document.createElement('button');
+          cancel.type = 'button';
+          cancel.title = '取消绑定：' + name;
+          cancel.setAttribute('aria-label', cancel.title);
+          cancel.textContent = '×';
+          cancel.onclick = () => removePicked(id.slice('external:'.length));
+          group.append(add, cancel);
+          palette.append(group);
+        } else palette.append(add);
       }
     }
     find('.stcj-bars-summary').textContent = `条 ${index + 1} · ${shown.length} 个按钮`;
     find('.stcj-bars-insert-hint').textContent = shown.length ? '插在选中项之后' : '点按添加';
+    const wheel = palette.querySelector('[data-add-button="openRadial"]');
+    if (wheel) wheel.after(qrTrigger, scriptTrigger);
+    else palette.append(qrTrigger, scriptTrigger);
     filterButtons();
-    if (!palette.childElementCount) palette.textContent = '已添加全部按钮';
 
     bar = createToolbarPreview(index);
     syncScale();
@@ -215,7 +247,58 @@ export function mountToolbarEditor(host, {
   palette.addEventListener('click', event => {
     const add = event.target.closest('[data-add-button]');
     if (!add || add.disabled) return;
-    const id = add.dataset.addButton;
+    addButton(add.dataset.addButton);
+  });
+  // Native popovers handle light dismissal, Escape and mutual exclusion outside the scrollport.
+  function dropdown(title, panel) {
+    panel.popover = 'auto';
+    panel.classList.add('stcj-add-menu');
+    host.append(panel);
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = title + ' ▾';
+    trigger.popoverTargetElement = panel;
+    panel.addEventListener('toggle', event => {
+      if (event.newState !== 'open') return;
+      const rect = trigger.getBoundingClientRect();
+      panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
+      const above = innerHeight - rect.bottom < 275 && rect.top > innerHeight - rect.bottom;
+      panel.style.top = above ? 'auto' : rect.bottom + 4 + 'px';
+      panel.style.bottom = above ? innerHeight - rect.top + 4 + 'px' : 'auto';
+      panel.style.maxHeight = Math.max(80, (above ? rect.top : innerHeight - rect.bottom) - 12) + 'px';
+    });
+    return trigger;
+  }
+  function choose(id, panel) {
+    panel.hidePopover();
+    if (shown.some(b => b.id === id)) return select(id, true);
+    if (!buttons.some(b => b.id === id)) buttons.push({ id });
+    addButton(id);
+  }
+  const picker = qrPicker(host, action => choose('qr:' + action.id, picker), '', true);
+  const qrTrigger = dropdown('快捷回复 (QR)', picker);
+  const scripts = document.createElement('div');
+  scripts.innerHTML = '<input type="search" class="text_pole" placeholder="搜索脚本" aria-label="搜索脚本"><div class="stcj-script-options"></div>';
+  const scriptTrigger = dropdown('脚本', scripts);
+  const [query, list] = scripts.children;
+  function filterScripts() {
+    list.replaceChildren();
+    for (const { id } of buttons) {
+      if (!id.startsWith('script:') || !isButtonAvailable(id)) continue;
+      const name = getButtonLabel(id).replace(/^脚本 · /, '');
+      if (!name.toLowerCase().includes(query.value.trim().toLowerCase())) continue;
+      const option = document.createElement('button');
+      option.type = 'button'; option.textContent = name;
+      option.onclick = () => choose(id, scripts);
+      list.append(option);
+    }
+    if (!list.childElementCount) list.textContent = '没有匹配的脚本';
+  }
+  scripts.addEventListener('toggle', e => {
+    if (e.newState === 'open') { query.value = ''; filterScripts(); }
+  });
+  query.oninput = filterScripts;
+  function addButton(id) {
     const at = buttons.findIndex(b => b.id === id);
     if (at < 0) return;
     const [item] = buttons.splice(at, 1);
@@ -223,7 +306,7 @@ export function mountToolbarEditor(host, {
     buttons.splice(after, 0, { ...item, enabled: true });
     selected = id;
     saveButtons(id === 'openRadial' ? '已添加「呼出轮盘」，请先在「触发与安全」启用快捷轮盘' : `已添加${getButtonLabel(id)}`);
-  });
+  }
 
   const cell = event => event.target.closest('[data-button-id]');
   stage.addEventListener('click', event => {

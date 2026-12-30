@@ -1,3 +1,6 @@
+import { navigationRenderEnabled } from './render-message.js';
+import { mountButtonDiscovery } from './picked-buttons.js';
+import { resolveQr } from './quick-replies.js';
 import { mountScriptButtons } from './script-buttons.js';
 import { RADIAL_CONFIG_VERSION } from './radial-config.js';
 import { mountToolbarEditor } from './toolbar-editor.js';
@@ -7,6 +10,7 @@ import { findCatalogAction } from './action-catalog.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
+  "getHostContext", "getReadingMessage",
   "createToolbarPreview",
   "formatRootScalePercent",
   "mountRadialSettings",
@@ -48,7 +52,7 @@ export function createFeature({ state, dependencies }) {
   }
 
   const PANEL_ID = 'stcj-settings-panel';
-  let activePage = 'triggers', showPage;
+  let activePage = 'triggers', showPage, stopPicking;
 
   function mountSettingsPanel() {
     // 防重复
@@ -155,9 +159,9 @@ export function createFeature({ state, dependencies }) {
       sidebarToggle.setAttribute('aria-label', nextCollapsed ? '展开侧边导航' : '收起侧边导航');
     });
     dialog.addEventListener('click', e => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeSettingsWindow(); } });
-    const showRadialPage = dependencies.mountRadialSettings(dialog.querySelector('#stcj-radial-settings-mount'));
+    const { activate: showRadialPage, pickIcon } = dependencies.mountRadialSettings(dialog.querySelector('#stcj-radial-settings-mount'));
     dialog.addEventListener('close', () => {
-      if (dialog.open) return;
+      if (dialog.open || dialog.dataset.picking) return;
       showRadialPage(null);
       document.getElementById(PANEL_ID)?.focus({ preventScroll: true });
     });
@@ -171,7 +175,7 @@ export function createFeature({ state, dependencies }) {
       pages.forEach(page => { page.hidden = page.dataset.stcjPage !== id; });
       showRadialPage(id);
       if (id === 'toolbar') {
-        editor ??= buildToolbarPage(toolbar);
+        editor ??= buildToolbarPage(toolbar, pickIcon);
         editor.refresh();
       }
       dialog.querySelector('.stcj-settings-window-body').scrollTop = 0;
@@ -191,7 +195,7 @@ export function createFeature({ state, dependencies }) {
     return dialog;
   }
 
-  function buildToolbarPage(page) {
+  function buildToolbarPage(page, pickIcon) {
     page.innerHTML = `
       <h2>悬浮条与导航</h2>
       <p class="stcj-page-subtitle">最多三条，分别设置方向、拖拽柄和按钮。下方的外观与导航设置对所有悬浮条生效。</p>
@@ -249,10 +253,23 @@ export function createFeature({ state, dependencies }) {
             </button>
           </div>
         </div>
+        <label class="stcj-navigation-render"><input type="checkbox" id="stcj-navigation-render">跳转和翻页后自动渲染前端界面</label>
+        <p class="stcj-settings-note">仅处理落点及相邻的可见楼层，最多 3 楼。可能运行历史 HTML 中的脚本，请仅对可信内容开启。</p>
       </div>
     `;
+    const autoRender = page.querySelector('#stcj-navigation-render');
+    autoRender.checked = navigationRenderEnabled(dependencies.getHostContext());
+    autoRender.onchange = () => {
+      const ctx = dependencies.getHostContext();
+      const settings = ctx.extensionSettings[constants.EXT_SETTINGS_KEY] ??= {};
+      settings.renderOnNavigation = autoRender.checked;
+      ctx.saveSettingsDebounced();
+    };
+    const discovery = mountButtonDiscovery(page, dependencies.getHostContext, dependencies.getReadingMessage, refreshProviders);
+    stopPicking = discovery.stopPicking;
     const providers = new Map();
     const editor = mountToolbarEditor(page.querySelector('.stcj-bar-editor'), {
+      pickIcon, removePicked: discovery.remove,
       getButtonLabel: id => providers.get(id) || getButtonLabel(id), isButtonAvailable,
       getBar: index => state.layout.settings.bars[index],
       getToolbarCount: dependencies.getToolbarCount,
@@ -265,12 +282,13 @@ export function createFeature({ state, dependencies }) {
           const id = action.type + ':' + action.id;
           if (!isProviderButton(id)) continue;
           providers.set(id, action.type === 'qr' ? action.label : (action.type === 'script' ? '脚本 · ' : '扩展 · ') + action.label);
-          if (!saved.has(id)) buttons.push({ id, enabled: false, order: buttons.length });
+          if (action.type !== 'qr' && !saved.has(id)) buttons.push({ id, enabled: false, order: buttons.length });
         }
-        for (const { id } of buttons) {
-          if (isProviderButton(id) && !providers.has(id)) providers.set(id, '已失效：' + id);
+        const choices = buttons.filter(b => !b.id.startsWith('external:dom:') || providers.has(b.id));
+        for (const { id } of choices) {
+          if (isProviderButton(id) && !providers.has(id)) providers.set(id, (id.startsWith('qr:') && resolveQr(id.slice(3))?.label) || '已失效：' + id);
         }
-        return buttons;
+        return choices;
       },
       getRootScalePercent: dependencies.getRootScalePercent,
       createToolbarPreview: dependencies.createToolbarPreview,
@@ -347,10 +365,11 @@ export function createFeature({ state, dependencies }) {
       });
     }
 
-    mountScriptButtons(page, () => {
+    function refreshProviders() {
       dependencies.refreshButtonLayout();
       editor.refresh();
-    });
+    }
+    mountScriptButtons(page, refreshProviders);
     return editor;
   }
 
@@ -363,7 +382,10 @@ export function createFeature({ state, dependencies }) {
     showPage(activePage);
   }
 
-  function closeSettingsWindow() { document.getElementById('stcj-settings-window')?.close(); }
+  function closeSettingsWindow() {
+    stopPicking?.();
+    document.getElementById('stcj-settings-window')?.close();
+  }
 
   return { openSettingsWindow, closeSettingsWindow, isButtonAvailable, getButtonLabel, mountSettingsPanel };
 }

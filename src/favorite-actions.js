@@ -16,6 +16,7 @@ export const requiredServices = [
   "removeFavoriteById",
   "resolveFavoriteTarget",
   "jumpToMessage",
+  "scheduleNavigationRender",
   "showFloorRange",
   "showHostDialog",
   "styleChatFrames",
@@ -67,7 +68,9 @@ export function createFeature({ state, dependencies }) {
       return false;
     }
     if (dependencies.getMessageElement(resolution.mesId)) {
-      return dependencies.jumpToMessage(resolution.mesId, block);
+      const jumped = await dependencies.jumpToMessage(resolution.mesId, block);
+      if (jumped) dependencies.scheduleNavigationRender(resolution.mesId);
+      return jumped;
     }
     return dependencies.showFloorRange(String(resolution.mesId));
   }
@@ -162,8 +165,7 @@ export function createFeature({ state, dependencies }) {
     e.stopPropagation();
     e.stopImmediatePropagation?.();
 
-    const saved = dependencies.addFavorite(mesId);
-    if (root) dependencies.updateFavoritesUI(root);
+    const saved = saveFloorFavorite(mesId);
 
     // 在等待保存前结束点选并拦截 click，避免异步 I/O 期间重复收藏。
     // 阻止本次点击（click 事件）继续触发酒馆自身逻辑
@@ -171,7 +173,16 @@ export function createFeature({ state, dependencies }) {
 
     // 一次点选后自动退出点选模式，但保留收藏面板
     setPinMode(false);
-    if (await saved) dependencies.toastSuccess(`已收藏：${dependencies.formatFloorLabel(mesId)}`);
+    await saved;
+  }
+
+  async function saveFloorFavorite(mesId) {
+    const saved = dependencies.addFavorite(mesId);
+    const root = document.getElementById(constants.ROOT_ID);
+    if (root) dependencies.updateFavoritesUI(root);
+    const ok = await saved;
+    if (ok) dependencies.toastSuccess(`已收藏：${dependencies.formatFloorLabel(mesId)}`);
+    return ok;
   }
 
   function onPinClickCapture({ event: e, target }) {
@@ -243,5 +254,5 @@ export function createFeature({ state, dependencies }) {
     detach?.();
   }
 
-  return { promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, attachPinPickListeners, detachPinPickListeners };
+  return { saveFloorFavorite, promptFavoriteNote, confirmFavoriteDelete, editFavoriteNoteById, deleteFavoriteByIdWithConfirm, jumpToFavoriteItem, setFavPanelOpen, setPinMode, togglePinMode, bindRootOutsideClose, attachPinPickListeners, detachPinPickListeners };
 }

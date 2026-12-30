@@ -1,3 +1,4 @@
+import { isIconId } from './icon-library.js';
 import { isProviderButton } from './provider-buttons.js';
 import * as constants from './constants.js';
 
@@ -19,6 +20,7 @@ export function createFeature({ state, dependencies }) {
         if (!isProviderButton(item?.id) || !item.enabled || buttons.some(b => b.id === item.id)) continue;
       }
       buttons.push({ id: item.id, enabled: item.enabled !== false,
+        ...(isIconId(item.iconId) ? { iconId: item.iconId } : {}),
         order: Number.isFinite(item.order) ? item.order : buttons.length });
     }
     buttons.sort((a, b) => a.order - b.order);

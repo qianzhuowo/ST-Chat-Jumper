@@ -13,20 +13,3 @@ export function buttonGlyph(action) {
     : action ? 'fa-solid fa-bolt' : 'fa-solid fa-circle-question';
   return icon;
 }
-
-// Both hosts expose the set model and accept a numeric QR id. Labels are not unique.
-export function listQuickReplies() {
-  const api = globalThis.quickReplyApi;
-  if (!api?.listSets || !api.getSetByName || !api.executeQuickReply) return [];
-  const result = [];
-  for (const name of api.listSets()) {
-    for (const qr of api.getSetByName(name)?.qrList ?? []) {
-      const id = JSON.stringify([name, qr.id]);
-      if (qr.isHidden || !Number.isSafeInteger(qr.id) || id.length > 1024) continue;
-      const number = qr.id;
-      result.push({ type: 'qr', id, label: 'QR · ' + name + ' / ' + (qr.label || qr.title || '未命名') + ' #' + number,
-        icon: qr.icon || 'fa-comment', execute: () => api.executeQuickReply(name, number) });
-    }
-  }
-  return result;
-}

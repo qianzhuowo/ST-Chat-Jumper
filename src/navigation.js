@@ -1,3 +1,4 @@
+import { measureReadingFloor } from './visible-floor.js';
 import * as constants from './constants.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
@@ -59,17 +60,15 @@ export function createFeature({ state, dependencies, hostImports }) {
     }
   }
 
-  function scrollMessageInChat(mesEl, block, behavior = 'instant') {
-    const scrollEl = dependencies.getChatScrollElement();
+  function scrollMessageInChat(mesEl, block, behavior = 'instant', alignment = null) {
+    const scrollEl = alignment?.scroll ?? dependencies.getChatScrollElement();
     if (!mesEl || !scrollEl) return false;
 
     try {
-      const vp = scrollEl.getBoundingClientRect();
-      const rect = mesEl.getBoundingClientRect();
-
-      let targetTop = scrollEl.scrollTop;
-      if (block === 'end') targetTop += rect.bottom - vp.bottom;
-      else targetTop += rect.top - vp.top;
+      const vp = alignment?.vp ?? scrollEl.getBoundingClientRect();
+      const rect = alignment?.box ?? mesEl.getBoundingClientRect();
+      const edge = block === 'end' ? 'bottom' : 'top';
+      let targetTop = scrollEl.scrollTop + (rect[edge] - vp[edge]) / (alignment?.vp.scale || 1);
 
       const max = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
       targetTop = dependencies.clamp(targetTop, 0, max);
@@ -141,15 +140,13 @@ export function createFeature({ state, dependencies, hostImports }) {
 
   async function quickFlipLatestMessagePage(direction = 'right') {
     const isLeft = direction === 'left';
-    const directionText = isLeft ? '左' : '右';
+    if (!isLeft && direction !== 'right') return false;
     const pageDirectionText = isLeft ? '上一' : '下一';
-    const lastId = getLastMessageId();
     const ctx = dependencies.getHostContext();
-    if (!Number.isFinite(lastId) || lastId < 0) { dependencies.toastWarn('未找到最新楼层。'); return false; }
-    if (typeof ctx?.swipe?.to !== 'function') { dependencies.toastWarn(`当前环境不支持${directionText}翻页。`); return false; }
+    if (!ctx?.chat?.length) { dependencies.toastWarn('未找到最新楼层。'); return false; }
     const identity = dependencies.getCurrentChatId(ctx);
     try {
-      await dependencies.swipeLatest(isLeft ? hostImports.SWIPE_DIRECTION.LEFT : hostImports.SWIPE_DIRECTION.RIGHT);
+      if (!await dependencies.swipeLatest(isLeft ? hostImports.SWIPE_DIRECTION.LEFT : hostImports.SWIPE_DIRECTION.RIGHT)) return false;
       if (identity !== dependencies.getCurrentChatId()) return false;
       return true;
     } catch (e) {
@@ -250,10 +247,16 @@ export function createFeature({ state, dependencies, hostImports }) {
     }
   }
 
-  function alignCurrentMessage(block) {
-    const element = getAnchorMessageElement();
-    if (!element) return false;
-    return scrollMessageInChat(element, block, 'auto');
+  function measureCurrent(explicitRow) {
+    return measureReadingFloor(dependencies.getChatContainer(), dependencies.getChatScrollElement(), explicitRow);
+  }
+
+  function getReadingMessage() { return measureCurrent()?.row ?? null; }
+
+  function alignCurrentMessage(block, explicitRow) {
+    // Resolve once on activation, even when the last badge update is still queued.
+    const target = measureCurrent(explicitRow);
+    return target ? scrollMessageInChat(target.row, block, 'auto', target) : false;
   }
 
   function getAnchorMesId() {
@@ -266,13 +269,12 @@ export function createFeature({ state, dependencies, hostImports }) {
     return Number.isNaN(id) ? 0 : id;
   }
 
-  // The current floor is the same anchor used by currentHead/currentTail.
+  // Reading position is independent of the top anchor used for paging and restoring scroll.
   // `id` is null while no message is rendered; `total` is the chat length.
   function getCurrentFloor() {
     const ctx = dependencies.getHostContext();
     const total = Array.isArray(ctx?.chat) ? ctx.chat.length : 0;
-    const rendered = dependencies.getChatContainer()?.querySelector?.('.mes[mesid]');
-    return { id: total && rendered ? getAnchorMesId() : null, total };
+    return { id: total ? measureCurrent()?.id ?? null : null, total };
   }
 
   function emitCurrentFloor() {
@@ -297,7 +299,7 @@ export function createFeature({ state, dependencies, hostImports }) {
       const chat = dependencies.getChatContainer();
       if (target === document || target === chat || target?.contains?.(chat)) schedule();
     };
-    // The floor under the viewport top also moves without scrolling: messages are added,
+    // Visible heights also change without scrolling: messages are added,
     // removed, stream, load images or change height. Observe the message DOM directly.
     const chat = dependencies.getChatContainer();
     const resize = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(schedule) : null;
@@ -317,11 +319,17 @@ export function createFeature({ state, dependencies, hostImports }) {
       : null;
     mutation?.observe(chat, { childList: true, subtree: true });
     observeMessages(chat);
+    if (chat) resize?.observe(chat);
+    const visual = window.visualViewport;
+    visual?.addEventListener?.('resize', schedule);
+    visual?.addEventListener?.('scroll', schedule);
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('resize', schedule, { passive: true });
     nav.floorWatchDetach = () => {
       document.removeEventListener('scroll', onScroll, { capture: true });
       window.removeEventListener('resize', schedule);
+      visual?.removeEventListener?.('resize', schedule);
+      visual?.removeEventListener?.('scroll', schedule);
       mutation?.disconnect();
       resize?.disconnect();
       if (nav.floorRaf) cancelAnimationFrame(nav.floorRaf);
@@ -442,5 +450,5 @@ export function createFeature({ state, dependencies, hostImports }) {
     return false;
   }
 
-  return { captureWindowScroll, restoreWindowScroll, restoreWindowScrollStable, scrollMessageInChat, getLastMessageId, getLatestMessageElement, triggerElementClick, quickFlipLatestMessagePage, getAnchorMessageElement, resetMessageVisibilityObservers, scheduleMessageVisibilityObserverReset, ensureMessageVisibilityObservers, alignCurrentMessage, getAnchorMesId, getCurrentFloor, watchCurrentFloor, stopCurrentFloorWatch, captureViewportAnchor, restoreViewportAnchor, trySlashChatJump, waitForMessageElement, jumpToMessage };
+  return { captureWindowScroll, restoreWindowScroll, restoreWindowScrollStable, scrollMessageInChat, getLastMessageId, getLatestMessageElement, triggerElementClick, quickFlipLatestMessagePage, getAnchorMessageElement, resetMessageVisibilityObservers, scheduleMessageVisibilityObserverReset, ensureMessageVisibilityObservers, alignCurrentMessage, getAnchorMesId, getReadingMessage, getCurrentFloor, watchCurrentFloor, stopCurrentFloorWatch, captureViewportAnchor, restoreViewportAnchor, trySlashChatJump, waitForMessageElement, jumpToMessage };
 }

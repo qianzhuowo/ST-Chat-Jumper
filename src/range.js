@@ -1,3 +1,4 @@
+import { navigationRenderEnabled, renderMessageBlocks } from './render-message.js';
 import * as constants from './constants.js';
 
 // Explicit cross-feature service contract; linked once by application.js.
@@ -10,6 +11,8 @@ export const requiredServices = [
   "getCurrentChatId",
   "getCurrentEditTextarea",
   "getHostContext",
+  "getMessageElement",
+  "getReadingMessage",
   "getRangeContext",
   "getRangePagingMode",
   "getRangeStep",
@@ -29,6 +32,42 @@ export const requiredServices = [
 ];
 
 export function createFeature({ state, dependencies }) {
+  let pendingRender;
+  function scheduleNavigationRender(targetId) {
+    clearTimeout(pendingRender);
+    pendingRender = null;
+    const ctx = dependencies.getHostContext();
+    if (!ctx?.chat?.length || !navigationRenderEnabled(ctx) || dependencies.isHostManagedChatView()) return;
+    const range = state.range.activeRange;
+    const seq = state.range.rangeOperationSeq;
+    const chatId = dependencies.getCurrentChatId(ctx);
+    const anchor = targetId == null ? dependencies.getReadingMessage() : dependencies.getMessageElement(targetId);
+    if (!anchor?.isConnected) return;
+    const center = Number(anchor.getAttribute('mesid'));
+    if (!Number.isSafeInteger(center) || !ctx.chat[center]) return;
+    const candidates = [center, center + 1, center - 1]
+      .filter(id => ctx.chat[id] && (!range || (id >= range.start && id <= range.end)))
+      .map(id => ({ id, row: id === center ? anchor : dependencies.getMessageElement(id),
+        message: ctx.chat[id], text: ctx.chat[id].mes, swipe: ctx.chat[id].swipe_id }))
+      .filter(item => item.row?.isConnected);
+    const current = () => {
+      if (timer !== pendingRender || state.lifecycle.instanceDestroyed || state.range.rangeBusy ||
+          range !== state.range.activeRange || seq !== state.range.rangeOperationSeq || document.hidden) return false;
+      const live = dependencies.getHostContext();
+      return navigationRenderEnabled(live) && dependencies.getCurrentChatId(live) === chatId &&
+        candidates.every(({ id, row, message, text, swipe }) => row.isConnected &&
+          live?.chat?.[id] === message && message.mes === text && message.swipe_id === swipe &&
+          Number(row.getAttribute('mesid')) === id);
+    };
+    const timer = setTimeout(() => {
+      if (!current()) return;
+      const rows = candidates.map(item => item.row);
+      renderMessageBlocks(dependencies.getHostContext(), null, () => {}, { rows, current })
+        .catch(error => dependencies.log('Navigation render failed', error));
+    }, 120);
+    pendingRender = timer;
+  }
+
   function formatRangeText(range) {
     if (!range) return '-';
     return `${range.start}-${range.end}`;
@@ -422,7 +461,11 @@ export function createFeature({ state, dependencies }) {
     }
 
     state.range.rangeBusy = true;
-    try { return await operation(); }
+    try {
+      const result = await operation();
+      if (result && state.range.activeRange) scheduleNavigationRender(state.range.activeRange.jumpTo);
+      return result;
+    }
     finally { state.range.rangeBusy = false; }
   }
 
@@ -430,5 +473,5 @@ export function createFeature({ state, dependencies }) {
 
   function shiftFloorRange(direction) { return runRangeTransaction(() => shiftFloorRangeImpl(direction)); }
 
-  return { formatRangeText, updateRangeButtons, setActiveRange, parseRangeInput, showRangePrompt, showFloorRangeImpl, restoreDefaultRangeView, shiftFloorRangeImpl, runRangeTransaction, showFloorRange, shiftFloorRange };
+  return { scheduleNavigationRender, formatRangeText, updateRangeButtons, setActiveRange, parseRangeInput, showRangePrompt, showFloorRangeImpl, restoreDefaultRangeView, shiftFloorRangeImpl, runRangeTransaction, showFloorRange, shiftFloorRange };
 }

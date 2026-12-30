@@ -1,3 +1,4 @@
+import { qrLabel } from './quick-replies.js';
 import { normalizeRadialAppearance } from './radial-config.js';
 import { actionIconSvg, actionLiveKind, formatLiveFloor, iconSvg } from './action-catalog.js';
 import { resolveIconSource } from './icon-library.js';
@@ -152,9 +153,10 @@ function buildRingButtons({ shortcutIcon, container, items, count, outerRadius, 
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `${className}${index === parentOpenIndex ? ' is-submenu-open' : ''}${isEmpty ? ' is-empty-sector' : ''}${compact ? ' is-compact' : ''}${item.submenu && item.action ? ' has-parent-action' : ''}`;
-    button.title = item.label;
+    const title = qrLabel(item);
+    button.title = title;
     button.setAttribute('role', 'menuitem');
-    button.setAttribute('aria-label', `${index + 1}. ${item.label}${item.submenu ? '，子轮盘' : ''}`);
+    button.setAttribute('aria-label', `${index + 1}. ${title}${item.submenu ? '，子轮盘' : ''}`);
     button.dataset[indexAttr] = index;
     if (extraIndexAttr) button.dataset[extraIndexAttr] = index;
     button.dataset.tier = tier;
@@ -178,7 +180,7 @@ function buildRingButtons({ shortcutIcon, container, items, count, outerRadius, 
     if (item.showLabel) {
       const label = document.createElement('span');
       label.className = 'stcj-sector-label';
-      label.textContent = item.label;
+      label.textContent = title;
       content.append(label);
     }
     if (item.submenu) {

@@ -1,6 +1,6 @@
 import { resolveSubringBounds, resolveWheelAppearance, arcHitIndex } from './radial-view.js';
 import { normalizeRadialAppearance } from './radial-config.js';
-export const requiredServices = ['getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame', 'getSelectionInfo', 'shouldSuppressButtonAction', 'toastInfo'];
+export const requiredServices = ['getRadialConfig', 'executeShortcutAction', 'createRadialView', 'loadIconLibrary', 'iconLibraryStatus', 'getCurrentFloor', 'listenChatSurface', 'isChatFrame', 'getSelectionInfo', 'captureFloorTarget', 'shouldSuppressButtonAction', 'toastInfo'];
 
 export function radialHitTest(x, y, center, count, deadZone, cancelDistance, rotation = 0) {
   const dx = x - center.x, dy = y - center.y;
@@ -13,7 +13,7 @@ export function radialCenter(x, y, radius, width, height) {
   return { x: width < margin * 2 ? width / 2 : Math.max(margin, Math.min(width - margin, x)), y: height < margin * 2 ? height / 2 : Math.max(margin, Math.min(height - margin, y)) };
 }
 export function isRadialExcluded(target) {
-  return !target?.closest || !!target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="button"], [role="combobox"], [role="slider"], summary, audio, video, [draggable="true"], [role="dialog"], dialog, .popup, [data-action="openRadial"], #stcj-root, #stcj-settings-window, #stcj-settings-panel, .stcj-favorites-modal');
+  return !target?.closest || !!target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="button"], [role="combobox"], [role="slider"], summary, audio, video, [draggable="true"], [role="dialog"], dialog, .popup, [data-action="openRadial"], #stcj-root, #stcj-pick-shield, #stcj-settings-window, #stcj-settings-panel, .stcj-favorites-modal');
 }
 // Message edit box (ST/TT share the frontend) and the bottom composer.
 export const EDITOR_SELECTOR = '#curEditTextarea';
@@ -419,7 +419,7 @@ export function createFeature({ state, dependencies }) {
     const allowPair = (input, c) => c.enabled && c.touchTwoFinger &&
       (input.target.closest?.(EDITOR_SELECTOR) || radialTargetAllowed(input, c, 'touch'));
     function startHold(p) {
-      if (pending !== p || !openRadial(p.x, p.y, p.id, true, { keepFocus: true, selectionInfo: p.selectionInfo, holdTarget: p.target })) return;
+      if (pending !== p || !openRadial(p.x, p.y, p.id, true, { keepFocus: true, selectionInfo: p.selectionInfo ?? p.heldFloor ?? null, holdTarget: p.target })) return;
       // Keep ordinary scrolling passive. Only an activated hold owns its original touch stream.
       active.releaseTouch = dependencies.listenChatSurface('touchmove', ({ event, innerTarget }) => {
         if (holding(innerTarget) && event.cancelable) event.preventDefault();
@@ -462,7 +462,11 @@ export function createFeature({ state, dependencies }) {
       if (taps && (mode !== 'multiTap' || taps.frame !== frame || time - taps.time > c.tapInterval || Math.hypot(x - taps.x, y - taps.y) > 24)) taps = null;
       const selectionInfo = taps ? taps.selectionInfo : dependencies.getSelectionInfo();
       pending = { id: e.pointerId, x, y, touch, time, config: c, frame, target: innerTarget, mode, selectionInfo };
-      if (mode === 'longPress') holdTimer = setTimeout(startHold, c.longPress, pending);
+      if (mode === 'longPress') {
+        const row = input.target.closest?.('#chat > .mes[mesid]');
+        if (!selectionInfo && row) pending.heldFloor = dependencies.captureFloorTarget(row);
+        holdTimer = setTimeout(startHold, c.longPress, pending);
+      }
     }, true);
     function contact(p, id) { return p?.id === id ? p : p?.second?.id === id ? p?.second : null; }
     surface('pointermove', ({ event: e, x, y }) => {

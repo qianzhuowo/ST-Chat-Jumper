@@ -3,6 +3,7 @@ import * as constants from './constants.js';
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "log",
+  "toastWarn",
   "toastError"
 ];
 
@@ -111,12 +112,38 @@ export function createFeature({ state, dependencies, hostImports }) {
     });
   }
 
+  let flipping = false;
   async function swipeLatest(direction) {
     const ctx = getHostContext();
-    if (typeof ctx?.swipe?.to !== 'function') return false;
-    // swipe.to 暴露的是 swipe(event, direction, options)；快速按钮没有可准确声明的宿主来源。
-    await ctx.swipe.to(null, direction, {});
-    return true;
+    const message = ctx?.chat?.at(-1);
+    if (flipping || !message || state.lifecycle.instanceDestroyed) return false;
+    const right = direction === hostImports.SWIPE_DIRECTION.RIGHT;
+    if (!right && direction !== hostImports.SWIPE_DIRECTION.LEFT) return false;
+    const busy = typeof ctx.swipe?.state === 'function' ? ctx.swipe.state() : ctx.swipe?.state;
+    const generating = typeof ctx.isGenerating === 'function' ? ctx.isGenerating() : ctx.isGenerating;
+    if ((busy != null && busy !== 'none') || generating || hostImports.isGenerating?.()) return false;
+
+    flipping = true;
+    try {
+      // Both ST and TT route the native arrow to swipe.to's implementation.
+      // Await it once, leaving overswipe (loop / stop / generate) to the host.
+      if (typeof ctx.swipe?.to === 'function') {
+        return (await ctx.swipe.to(null, direction, {})) !== false;
+      }
+      // Only hosts without the API need a delegated click. Never retry a dispatch.
+      const row = right && getChatContainer()?.querySelector(`:scope > .mes.last_mes[mesid="${ctx.chat.length - 1}"]`);
+      const arrow = row && row.querySelector(':scope > .swipeRightBlock > .swipe_right, :scope > .swipe_right');
+      if (!arrow) {
+        dependencies.toastWarn(`当前环境不支持${right ? '右' : '左'}翻页。`);
+        return false;
+      }
+      if (!arrow.isConnected || arrow.matches(':disabled, [disabled], [aria-disabled="true"]') || arrow.closest('[inert]')) return false;
+      arrow.click();
+      await Promise.resolve();
+      return true;
+    } finally {
+      flipping = false;
+    }
   }
 
   async function openEditor(mesId) {

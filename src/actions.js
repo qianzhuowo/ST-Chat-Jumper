@@ -21,12 +21,12 @@ export const requiredServices = [
   "toggleCollapse",
   "toggleOrientation",
   "toggleOutline",
-  "togglePinMode"
+  "saveFloorFavorite", "togglePinMode"
 ];
 
 export function createFeature({ state, dependencies }) {
   async function handleAction(action, { index = 0, selectionInfo } = {}) {
-    const lastId = dependencies.getLastMessageId();
+    const lastId = ['recent1', 'recent2', 'recent3'].includes(action) ? dependencies.getLastMessageId() : null;
 
     switch (action) {
       case 'render':
@@ -70,6 +70,7 @@ export function createFeature({ state, dependencies }) {
 
       // 收藏：打开面板并进入点选
       case 'togglePin':
+        if (selectionInfo) return dependencies.saveFloorFavorite(selectionInfo.mesId);
         dependencies.togglePinMode(index);
         return;
 
@@ -94,9 +95,9 @@ export function createFeature({ state, dependencies }) {
 
       // H/L：对齐“当前楼层”的头部/尾部
       case 'currentHead':
-        return dependencies.alignCurrentMessage('start');
+        return dependencies.alignCurrentMessage('start', selectionInfo?.mesEl);
       case 'currentTail':
-        return dependencies.alignCurrentMessage('end');
+        return dependencies.alignCurrentMessage('end', selectionInfo?.mesEl);
 
       // 当前楼层序号：只做展示，点击是空动作
       case 'currentFloor':

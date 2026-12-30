@@ -28,6 +28,9 @@ __pycache__/
 # Nested build output and local package stores.
 dist/
 build/
+.output/
+.rspack-cache/
+.yarn/sdks/
 .pnpm/
 .turbo/
 .rollup.cache/
@@ -35,6 +38,14 @@ build/
 
 # Generated test/coverage reports and browser artifacts.
 playwright/.profiles/
+.playwright/
+.playwright-mcp/
+/test-artifacts/
+/cypress/screenshots/
+/cypress/videos/
+*.trace.json
+*.lcov
+/junit*.xml
 allure-results/
 allure-report/
 *.trace.zip
@@ -71,6 +82,12 @@ playwright/.auth/
 # This also excludes test JSON, screenshots, logs and validation output.
 /tests/*
 !/tests/*.test.cjs
+/tests/live-*.test.cjs
+/tests/local-*.test.cjs
+/tests/smoke-*.test.cjs
+/tests/cdp-*.test.cjs
+/tests/*-e2e.test.cjs
+/tests/*.e2e.test.cjs
 /tests/*-live.test.cjs
 /tests/*-local.test.cjs
 /tests/*-smoke.test.cjs
@@ -104,6 +121,10 @@ playwright/.auth/
 !.env.example
 !.env.sample
 /.tmp/
+/.local/
+/*.jsonl
+/*.local.json
+/*.local.ps1
 /tmp/
 /screenshots/
 /.vscode/

@@ -1,6 +1,10 @@
+import { resolveQr } from './quick-replies.js';
+import { createSectorIcon } from './radial-view.js';
 import { isProviderButton, providerRef, buttonGlyph } from './provider-buttons.js';
 import * as constants from './constants.js';
-import { actionIconSvg, formatLiveFloor } from './action-catalog.js';
+import { ACTION_CATALOG, actionIconSvg, formatLiveFloor } from './action-catalog.js';
+
+const floorActions = new Set(ACTION_CATALOG.filter(action => action.floorTarget).map(action => action.id));
 
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
@@ -199,7 +203,7 @@ export function createFeature({ state, dependencies }) {
     if (configured.length) {
       const actions = new Map(dependencies.listShortcutActions().map(a => [a.type + ':' + a.id, a]));
       for (const { id } of configured) {
-        const action = actions.get(id);
+        const action = actions.get(id) || (id.startsWith('qr:') ? resolveQr(id.slice(3)) : null);
         const node = document.createElement('div');
         node.className = 'stcj-btn stcj-provider';
         node.dataset.buttonId = node.dataset.action = id;
@@ -217,6 +221,15 @@ export function createFeature({ state, dependencies }) {
     bar.querySelector('.stcj-grip').hidden = !settings.dragHandle;
     for (const el of bar.querySelectorAll('[data-button-id], .stcj-range-stack')) {
       const item = byId.get(el.dataset.buttonId || 'showRange');
+      if (el.dataset.buttonId) {
+        const face = item.id === 'pinGroup' ? el.querySelector('.stcj-pin') : el;
+        face.querySelector('.stcj-bar-override')?.remove();
+        const custom = item.iconId && createSectorIcon(item);
+        if (custom) {
+          custom.classList.add('stcj-bar-override');
+          face.prepend(custom);
+        }
+      }
       el.style.order = String(item.order * 2 + (el.dataset.buttonId ? 0 : 1));
       el.classList.toggle('stcj-settings-hidden', !item.enabled || !dependencies.isButtonAvailable(item.id));
     }
@@ -471,20 +484,21 @@ export function createFeature({ state, dependencies }) {
   }
 
   function bindButtons(root, index) {
-    let renderSelection;
+    let pressedSelection;
     root.addEventListener('pointerdown', e => {
       if (!e.isPrimary || e.button !== 0) return;
-      renderSelection = null;
-      if (e.target.closest('[data-action="render"]')) {
-        renderSelection = dependencies.getSelectionInfo();
+      pressedSelection = null;
+      const id = e.target.closest('[data-action]')?.dataset.action;
+      if (floorActions.has(id) || id?.startsWith('script:') || id?.startsWith('external:dom:')) {
+        pressedSelection = dependencies.getSelectionInfo();
         e.preventDefault();
       }
     });
     dependencies.bindRadialLauncher(root.querySelector('[data-action="openRadial"]'));
-    root.addEventListener('pointercancel', () => { renderSelection = null; });
+    root.addEventListener('pointercancel', () => { pressedSelection = null; });
     root.addEventListener('pointerup', async (e) => {
-      const selection = renderSelection;
-      if (e.isPrimary) renderSelection = null;
+      const selection = pressedSelection;
+      if (e.isPrimary) pressedSelection = null;
       const btn = e.target.closest('.stcj-btn, .stcj-range-chip-main[data-action]');
       if (!btn || btn.dataset.action === 'openRadial') return;
       // 如果刚刚拖拽，则不触发按钮动作
@@ -502,8 +516,8 @@ export function createFeature({ state, dependencies }) {
       const action = btn.getAttribute('data-action');
       if (!action) return;
 
-      if (action === 'render') await dependencies.executeShortcutAction({ type: 'plugin', id: action }, selection);
-      else if (isProviderButton(action)) await dependencies.executeShortcutAction(providerRef(action));
+      if (floorActions.has(action) && action !== 'togglePin') await dependencies.executeShortcutAction({ type: 'plugin', id: action }, selection);
+      else if (isProviderButton(action)) await dependencies.executeShortcutAction(providerRef(action), selection);
       else await dependencies.handleAction(action, { index });
     });
   }

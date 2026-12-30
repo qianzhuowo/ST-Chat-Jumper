@@ -103,7 +103,7 @@ function runtime(overrides = {}, dependencies = {}) {
   const services = radialModule.createFeature({ state: { layout: {} }, dependencies: {
     ...viewModule.createFeature(), ...frameBridgeModule.createFeature(),
     getRadialConfig: () => config, getCurrentFloor: () => ({ id: 7, total: 9 }),
-    getSelectionInfo: () => null, shouldSuppressButtonAction: () => false,
+    getSelectionInfo: () => null, captureFloorTarget: () => null, shouldSuppressButtonAction: () => false,
     executeShortcutAction: async a => executed.push(a), ...dependencies,
   } });
   services.installRadialGestures();
@@ -245,7 +245,7 @@ test('only the focused card owns selection; stale targets never fall through to 
   const s = createHarness({
     document: { activeElement: frame, querySelector: () => true, querySelectorAll: () => [frame] },
     getHostContext: () => ({ chat }), getCurrentChatId: () => chatId, getLastMessageId: () => 1,
-    getMessageElement: id => levels[id], getAnchorMesId: () => 1,
+    getMessageElement: id => levels[id], getCurrentFloor: () => ({ id: 1 }),
     handleQuickEditAction: info => edits.push(info), requestNativeMessageDelete: info => deleted.push(info),
     toastInfo: msg => notices.push(msg),
   });
@@ -257,8 +257,11 @@ test('only the focused card owns selection; stale targets never fall through to 
   const run = (id, info) => s.executeShortcutAction({ type: 'plugin', id }, info);
   await run('quickEdit', snapshot); assert.deepEqual(edits, [snapshot]);
   await run('swipePreview', snapshot); await run('swipePreview', null);
-  assert.deepEqual(opened, [0, 1], 'explicit null uses the anchor, not the previous card');
-  chat[0].swipe_id = 1; assert.equal(await run('quickDelete', snapshot), false);
+  assert.deepEqual(opened, [0, 1], 'explicit null uses the reading floor, not the previous card');
+  const held = s.captureFloorTarget(levels[0]);
+  await run('swipePreview', held);
+  assert.deepEqual(opened, [0, 1, 0]);
+  chat[0].swipe_id = 1; assert.equal(await run('quickDelete', held), false);
   chat[0].swipe_id = 0; chatId = 'other'; assert.equal(await run('swipePreview', snapshot), false);
   chatId = 'chat'; frame.contentDocument = { body: { ...body } }; assert.equal(await run('quickEdit', snapshot), false);
   assert.deepEqual(deleted, []); assert.equal(notices.length, 3);
@@ -340,11 +343,19 @@ test('touch scroll cancels pending hold and multitap opens only after configured
   assert.equal(r.executed.length, 0); r.services.destroyRadial();
 });
 test('touch longpress can remain open for point selection; destroy cancels pending timers', async () => {
-  const r = runtime({ touchMode: 'longPress', longPress: 300 });
-  r.document.emit('pointerdown', { pointerType: 'touch', button: 0, clientX: 20 }); await new Promise(resolve => setTimeout(resolve, 320)); assert.equal(r.opened(), true);
+  const row = { closest: sel => sel === '#chat > .mes[mesid]' ? row : chatTarget.closest(sel) };
+  const snapshot = { mesId: 0, selectionCtx: null };
+  let dispatched;
+  const r = runtime({ touchMode: 'longPress', longPress: 300 }, {
+    captureFloorTarget: target => target === row ? snapshot : null,
+    executeShortcutAction: (_, info) => { dispatched = info; },
+  });
+  r.document.emit('pointerdown', { target: row, pointerType: 'touch', button: 0, clientX: 20 }); await new Promise(resolve => setTimeout(resolve, 320)); assert.equal(r.opened(), true);
   let picks = 0; r.document.addEventListener('pointerup', () => picks++);
   r.document.emit('pointerup', { pointerType: 'touch', button: 0, clientX: 20 }); assert.equal(r.opened(), true); assert.equal(picks, 0, 'activated release cannot leak to pin-pick');
   const click = r.document.emit('click', { clientX: 20 }); assert.equal(click.defaultPrevented, true, 'compatibility click is consumed even on overlay');
+  r.document.emit('keydown', { key: 'ArrowRight' }); r.document.emit('keydown', { key: 'Enter' });
+  assert.equal(dispatched, snapshot, 'releasing the touch must not discard its floor');
   r.services.cancelRadial(); r.document.emit('pointerdown', { pointerType: 'touch', button: 0 }); r.services.destroyRadial(); await new Promise(resolve => setTimeout(resolve, 320)); assert.equal(r.opened(), false);
 });
 test('registry dispatches without toolbar DOM and fails closed for unknown future providers', async () => {
@@ -540,7 +551,7 @@ test('settings UI supports same-page primary/secondary free editing, co-screen p
       getSchemeLibrary: () => ({ actions: [], appearances: [] }), saveSchemeLibrary: async () => {}, loadSchemeLibrary: async () => {}, onSchemeLibraryChange: () => () => {}, schemeLibraryStatus: () => ({ loaded: true, error: '', actions: 0, appearances: 0 }), saveFavoritesPreviewMode: () => {},
     },
   });
-  const showPage = settingsFeature.mountRadialSettings(mount);
+  const { activate: showPage } = settingsFeature.mountRadialSettings(mount);
   showPage('appearance');
 
   // 1. Sidebar theme button syncs with dropdown and vice-versa
@@ -661,7 +672,7 @@ function editorReviewFixture(overrides) {
     listShortcutActions:()=>[{type:'plugin',id:'prev',label:'prev'}],isShortcutActionAvailable:()=>true,cancelRadial:()=>{},
     createRadialView:opts=>viewModule.createFeature().createRadialView(opts),loadFavoritesPreviewMode:()=> 'swipe_default',getSchemeLibrary: () => ({ actions: [], appearances: [] }), saveSchemeLibrary: async () => {}, loadSchemeLibrary: async () => {}, onSchemeLibraryChange: () => () => {}, schemeLibraryStatus: () => ({ loaded: true, error: '', actions: 0, appearances: 0 }), saveFavoritesPreviewMode:()=>{}
   }});
-  const showPage = feature.mountRadialSettings(mount);
+  const { activate: showPage } = feature.mountRadialSettings(mount);
   showPage('actions');
   const actions=mount.querySelector('[data-stcj-page=actions]');
   return {r,mount,actions,feature,showPage,saved:()=>saved,writes:()=>writes,cell:(tier,i)=>actions.all().find(n=>n.dataset.editTier===tier&&n.dataset.editIndex===String(i))};

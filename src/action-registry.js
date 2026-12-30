@@ -1,9 +1,10 @@
+import { pickedActions } from './picked-buttons.js';
 import { listScriptButtons } from './script-buttons.js';
-import { listQuickReplies } from './provider-buttons.js';
+import { listQuickReplies, resolveQr } from './quick-replies.js';
 import { ACTION_CATALOG, toolbarTarget } from './action-catalog.js';
-export const requiredServices = ['handleAction', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshButtonLayout'];
+export const requiredServices = ['getHostContext', 'getReadingMessage', 'handleAction', 'replaceSelectionPunctuation', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshButtonLayout'];
 
-// No DOM clicks, eval, or host-private imports. Future action providers register
+// DOM lookup and clicks belong to button-discovery.js. Future action providers register
 // a namespaced ID and handler and keep their own host capability checks.
 // Built-in plugin actions come from action-catalog.js, so a new catalog entry is
 // automatically available to the radial settings picker.
@@ -20,7 +21,7 @@ export function createFeature({ dependencies }) {
     return () => actions.get(key) === entry && actions.delete(key);
   }
   for (const item of ACTION_CATALOG) registerShortcutAction({
-    type: 'plugin', id: item.id, label: item.label, icon: item.icon, requires: item.requires,
+    type: 'plugin', id: item.id, label: item.label, icon: item.icon, requires: item.requires, floorTarget: item.floorTarget,
     execute: options => dependencies.handleAction(item.run || item.id, options),
   });
   function publishButtonApi() {
@@ -35,12 +36,14 @@ export function createFeature({ dependencies }) {
     window.STChatJumper = Object.freeze({ registerButton });
     window.dispatchEvent(new CustomEvent('stcj:ready'));
   }
+  const picked = () => pickedActions(dependencies.getHostContext?.(), dependencies.getReadingMessage, dependencies.toastInfo);
   function resolveShortcut(ref) {
+    if (ref?.type === 'external' && ref.id?.startsWith?.('dom:')) return picked().find(a => a.id === ref.id);
     if (ref?.type === 'script') return listScriptButtons().find(a => a.id === ref.id);
-    if (ref?.type === 'qr') return listQuickReplies().find(a => a.id === ref.id);
+    if (ref?.type === 'qr') return resolveQr(ref.id);
     return actions.get(ref?.type + ':' + ref?.id);
   }
-  function listShortcutActions() { return [...actions.values(), ...listScriptButtons(), ...listQuickReplies()].map(({ type, id, label, icon }) => ({ type, id, label, icon })); }
+  function listShortcutActions() { return [...actions.values(), ...picked(), ...listScriptButtons(), ...listQuickReplies()].map(({ type, id, label, icon }) => ({ type, id, label, icon })); }
   // Registered, and its required host extension (if any) is currently available.
   function isShortcutActionAvailable(ref) {
     const action = resolveShortcut(ref);
@@ -51,9 +54,8 @@ export function createFeature({ dependencies }) {
     if (!action) { dependencies.toastInfo('此按钮尚未注册或已失效'); return false; }
     // Never let a stale target fall through to the current (or, for delete, last) floor.
     // Unrelated actions and third-party providers never receive selected chat text.
-    const usesSelection = action.type === 'plugin' && ['quickEdit', 'quickDelete', 'swipePreview', 'render'].includes(action.id);
-    if (usesSelection && selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) {
-      dependencies.toastInfo('选中的消息已变化，请重新选中文字。');
+    if (action.floorTarget && selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) {
+      dependencies.toastInfo('目标消息已变化，请重新选择。');
       return false;
     }
     try {
@@ -63,8 +65,15 @@ export function createFeature({ dependencies }) {
         return false;
       }
       if (index !== undefined) await action.execute({ index });
-      else if (usesSelection) await action.execute({ selectionInfo });
-      else await action.execute();
+      else if (action.type === 'script' && action.requiresSelection) {
+        try { await action.execute({ selectionInfo, replaceSelection: dependencies.replaceSelectionPunctuation }); }
+        catch (error) {
+          dependencies.toastInfo(error.message);
+          return false;
+        }
+      }
+      else if (action.floorTarget) return (await action.execute({ selectionInfo })) !== false;
+      else return (await action.execute()) !== false;
       return true;
     }
     catch (error) { console.warn('[STCJ] Shortcut action failed', error); dependencies.toastInfo('按钮执行失败，请检查当前聊天状态'); return false; }

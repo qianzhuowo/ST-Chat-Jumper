@@ -7,7 +7,7 @@ export const requiredServices = [
   "commitEditor",
   "computeBestMatchForTextarea",
   "executeChatJump",
-  "getAnchorMesId",
+  "getCurrentFloor",
   "getChatContainer",
   "getChatScrollElement",
   "getCurrentChatId",
@@ -18,6 +18,8 @@ export const requiredServices = [
   "getRawMessageTextFromContext",
   "getSelectionContextInElement",
   "getSelectionInfo",
+  "isSelectionCurrent",
+  "locateUniqueSelection",
   "listenChatSurface",
   "log",
   "openEditor",
@@ -142,6 +144,48 @@ export function createFeature({ state, dependencies }) {
     } catch {
       /* ignore */
     }
+  }
+
+  async function replaceSelectionPunctuation(info, patterns, replacement) {
+    const ctx = dependencies.getHostContext();
+    if (!info || !dependencies.isSelectionCurrent(info) || getCurrentEditTextarea()) {
+      throw new Error('楼层已变化或正在编辑，请重新选择正文');
+    }
+    const { mesId, selectionCtx, source: { message, text, swipe } } = info;
+    function replaceIn(raw) {
+      const ranges = dependencies.locateUniqueSelection(raw, selectionCtx, patterns);
+      if (!ranges) throw new Error('标点与原文不一致或上下文重复，未修改。请检查显示正则或在编辑器中修改。');
+      let result = '', cursor = 0;
+      for (const range of ranges) {
+        result += raw.slice(cursor, range.start) + replacement;
+        cursor = range.end;
+      }
+      return result + raw.slice(cursor);
+    }
+    const next = replaceIn(text);
+    if (next === text) return;
+    const display = message.extra?.display_text;
+    const nextDisplay = display ? (display === text ? next : replaceIn(display)) : null;
+    if (typeof ctx.saveChat !== 'function' || typeof ctx.updateMessageBlock !== 'function') throw new Error('宿主不支持保存消息');
+    const swipes = message.swipes;
+    if (swipes?.length && (!Number.isInteger(swipe) || swipes[swipe] !== text)) throw new Error('消息分支已变化，请重新选取');
+    if (nextDisplay !== null) message.extra.display_text = nextDisplay;
+    message.mes = next;
+    if (swipes?.length) swipes[swipe] = next;
+    // Match ST's editor: allow edit listeners to update data before rebuilding
+    // the row, then notify renderers only once the new DOM exists.
+    const events = dependencies.getHostEventTypes(ctx);
+    async function emit(type) {
+      if (type && ctx.eventSource?.emit) await ctx.eventSource.emit(type, mesId);
+      if (dependencies.getCurrentChatId() !== info.source.chatId ||
+          dependencies.getHostContext()?.chat?.[mesId] !== message || message.swipe_id !== swipe) {
+        throw new Error('编辑期间聊天或分支已切换，已停止刷新。');
+      }
+    }
+    await emit(events.MESSAGE_EDITED);
+    ctx.updateMessageBlock(mesId, message);
+    await emit(events.MESSAGE_UPDATED);
+    await ctx.saveChat();
   }
 
   function getCurrentEditTextarea() {
@@ -271,7 +315,7 @@ export function createFeature({ state, dependencies }) {
       // 1) 优先：选中的消息
       const chatId = dependencies.getCurrentChatId();
       const selectionInfo = capturedSelection === undefined ? dependencies.getSelectionInfo() : capturedSelection;
-      const targetMesId = selectionInfo?.mesId ?? dependencies.getAnchorMesId();
+      const targetMesId = selectionInfo?.mesId ?? dependencies.getCurrentFloor().id;
 
       if (targetMesId == null) {
         dependencies.toastWarn('未找到可编辑的楼层。');
@@ -480,5 +524,5 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  return { isElementVisible, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
+  return { replaceSelectionPunctuation, isElementVisible, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
 }

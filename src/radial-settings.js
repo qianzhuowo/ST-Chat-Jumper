@@ -7,9 +7,10 @@ import { toolbarTarget, ACTION_TYPES, actionTypeOf, actionTypeLabel } from './ac
 import { getUserIcons, iconLabel, normalizeUserIcon } from './icon-library.js';
 import { iconUsage, migrateInlinePaths, newIconId, stripIconFromLibrary } from './icon-store.js';
 import { SCHEME_LIMIT, newSchemeId, readSchemeImport, mergeSchemeLibrary, schemeExport } from './scheme-store.js';
+import { qrLabel, qrPicker } from './quick-replies.js';
 import { openIconPicker } from './icon-picker.js';
 
-export const requiredServices = ['getRadialConfig', 'saveRadialConfig', 'listShortcutActions', 'isShortcutActionAvailable', 'cancelRadial', 'createRadialView', 'loadFavoritesPreviewMode', 'saveFavoritesPreviewMode', 'loadIconLibrary', 'saveIconLibrary', 'onIconLibraryChange', 'iconLibraryStatus', 'loadSchemeLibrary', 'saveSchemeLibrary', 'getSchemeLibrary', 'onSchemeLibraryChange', 'schemeLibraryStatus'];
+export const requiredServices = ['getButtonSettings', 'saveButtonSettings', 'refreshButtonLayout', 'getRadialConfig', 'saveRadialConfig', 'listShortcutActions', 'isShortcutActionAvailable', 'cancelRadial', 'createRadialView', 'loadFavoritesPreviewMode', 'saveFavoritesPreviewMode', 'loadIconLibrary', 'saveIconLibrary', 'onIconLibraryChange', 'iconLibraryStatus', 'loadSchemeLibrary', 'saveSchemeLibrary', 'getSchemeLibrary', 'onSchemeLibraryChange', 'schemeLibraryStatus'];
 
 const copy = value => JSON.parse(JSON.stringify(value));
 const element = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
@@ -148,6 +149,18 @@ export function createFeature({ dependencies }) {
       renderEditor(); renderAppearance(); renderPreviews();
     }
     // Shared icon row: preview + name + StarPie-style picker window.
+    function toolbarLayouts() {
+      return Array.from({ length: MAX_TOOLBARS }, (_, index) => dependencies.getButtonSettings(index));
+    }
+    function pickIcon(item, followLabel, onPick, title) {
+      openIconPicker({
+        host: dialog || container, current: item.iconId || '', appearance: appearance(mainMenu()), followLabel, title,
+        iconUsage: id => iconUsage(config, id, dependencies.getSchemeLibrary()) + toolbarLayouts().flat().filter(b => b.iconId === id).length,
+        saveIcons: list => dependencies.saveIconLibrary(list),
+        onApply: id => { if (id !== (item.iconId || '') || item.iconPath) onPick(id); },
+        onIconDeleted: id => clearIconRefs(id),
+      });
+    }
     function iconRow(parent, item, followLabel, onPick) {
       const row = element('div', 'stcj-setting-row stcj-icon-row');
       const copyBox = element('span', 'stcj-setting-copy'); copyBox.append(element('span', '', '图标')); row.append(copyBox);
@@ -155,12 +168,7 @@ export function createFeature({ dependencies }) {
       const a = appearance(mainMenu());
       const current = item.iconPath ? '内嵌路径（待迁移）' : item.iconId ? (iconLabel(item.iconId) || item.iconId) : followLabel;
       // One compact entry: the button itself shows the current icon.
-      const open = button(control, '', () => openIconPicker({
-        host: dialog || container, current: item.iconId || '', appearance: a, followLabel,
-        iconUsage: id => iconUsage(config, id, dependencies.getSchemeLibrary()), saveIcons: list => dependencies.saveIconLibrary(list),
-        onApply: id => { if (id !== (item.iconId || '') || item.iconPath) onPick(id); },
-        onIconDeleted: id => clearIconRefs(id),
-      }), 'stcj-mini-btn stcj-icon-pick-btn');
+      const open = button(control, '', () => pickIcon(item, followLabel, onPick), 'stcj-mini-btn stcj-icon-pick-btn');
       const preview = element('span', 'stcj-icon-tile-preview is-small'); preview.style.background = a.surface; preview.style.color = a.text; preview.style.borderColor = a.border;
       const icon = item.iconId || item.iconPath ? createSectorIcon({ iconId: item.iconId, iconPath: item.iconPath }) : null; if (icon) preview.append(icon);
       open.append(preview, element('span', '', '选择图标'));
@@ -168,6 +176,12 @@ export function createFeature({ dependencies }) {
       row.append(control); parent.append(row); return open;
     }
     function clearIconRefs(id) {
+      toolbarLayouts().forEach((buttons, index) => {
+        if (!buttons.some(b => b.iconId === id)) return;
+        for (const b of buttons) if (b.iconId === id) delete b.iconId;
+        dependencies.saveButtonSettings(buttons, index);
+      });
+      dependencies.refreshButtonLayout();
       const library = dependencies.getSchemeLibrary();
       if (stripIconFromLibrary(library, id)) dependencies.saveSchemeLibrary(library).catch(error => { status.textContent = `方案中的图标引用未清理：${error.message || error}`; });
       if (!iconUsage(config, id)) { renderEditor(); renderPreviews(); return; }
@@ -500,7 +514,7 @@ export function createFeature({ dependencies }) {
       head.append(element('span', 'stcj-direction-badge', isSub ? '父格外侧' : formatDirectionBadge(slotIndex, mainMenu().items.length)));
       if (isSub) inspector.append(element('p', 'stcj-settings-note', '仅属于当前父格；在父角度外侧等分显示。'));
       if (isSub) button(inspector, '返回父动作', () => { subSlotIndex = -1; menuId = 'main'; renderEditor(); renderAppearance(); renderPreviews(); });
-      field(inspector, '动作名称', { value: item.label, aria: '动作名称', onChange: v => mutateSelected('修改动作名称', selected => { selected.label = v || '未设置'; }) });
+      field(inspector, '动作名称', { value: qrLabel(item), aria: '动作名称', onChange: v => mutateSelected('修改动作名称', selected => { selected.label = v || '未设置'; if (selected.action?.type === 'qr') selected.qrCustomLabel = !!v; }) });
       field(inspector, '在轮盘上显示名称', { type: 'checkbox', value: !!item.showLabel, aria: '在轮盘上显示名称', onChange: v => mutateSelected(v ? '显示动作名称' : '隐藏动作名称', selected => { selected.showLabel = v; }) });
       field(inspector, '在轮盘上显示图标', { type: 'checkbox', value: item.showIcon !== false, aria: '在轮盘上显示图标', onChange: v => mutateSelected(v ? '显示动作图标' : '隐藏动作图标', selected => { selected.showIcon = v; }) });
       iconRow(inspector, item, '跟随动作（默认）', iconId => mutateSelected(iconId ? '修改动作图标' : '恢复默认图标', selected => { delete selected.iconPath; if (iconId) selected.iconId = iconId; else delete selected.iconId; }));
@@ -509,15 +523,34 @@ export function createFeature({ dependencies }) {
         const type = item.submenu && !item.action ? 'empty' : actionTypeOf(item);
         const typeChoices = Object.entries(ACTION_TYPES).map(([id, t]) => [id, t.label]);
         if (!typeChoices.some(c => c[0] === type)) typeChoices.push([type, `${type}（未支持，保留）`]);
-        field(inspector, '动作类型', { value: type, choices: typeChoices, onChange: v => mutateSelected('修改动作类型', selected => {
-          const first = actions.find(a => a.type === v);
-          if (v !== 'empty' && !first) throw new Error('该动作类型暂无可用动作；未修改配置');
-          const previous = actions.find(a => a.type === selected.action?.type && a.id === selected.action?.id);
-          delete selected.action;
-          if (first) { selected.action = { type: first.type, id: first.id }; if (!selected.label || selected.label === '未设置' || selected.label === previous?.label) selected.label = first.label; selected.showLabel = true; }
-          else if (!selected.submenu) selected.showLabel = false;
-        }) });
-        if (item.action) {
+        const chooseQr = action => mutateSelected('绑定快捷回复', selected => {
+          const custom = selected.action?.type === 'qr' && selected.qrCustomLabel;
+          selected.action = { type: 'qr', id: action.id };
+          selected.qrCustomLabel = !!custom;
+          if (!custom) selected.label = action.title;
+          selected.showLabel = true;
+        });
+        const typeField = field(inspector, '动作类型', { value: type, choices: typeChoices, onChange: v => {
+          if (v === 'qr') {
+            typeField.value = type;
+            const picker = qrPicker(inspector, chooseQr);
+            typeField.closest('.stcj-setting-row')?.after(picker);
+            picker.open = true;
+            picker.addEventListener('toggle', () => { if (!picker.open) picker.remove(); });
+            return;
+          }
+          mutateSelected('修改动作类型', selected => {
+            delete selected.qrCustomLabel;
+            const first = actions.find(a => a.type === v);
+            if (v !== 'empty' && !first) throw new Error('该动作类型暂无可用动作；未修改配置');
+            const previous = actions.find(a => a.type === selected.action?.type && a.id === selected.action?.id);
+            delete selected.action;
+            if (first) { selected.action = { type: first.type, id: first.id }; if (!selected.label || selected.label === '未设置' || selected.label === previous?.label) selected.label = first.label; selected.showLabel = true; }
+            else if (!selected.submenu) selected.showLabel = false;
+          });
+        } });
+        if (item.action?.type === 'qr') qrPicker(inspector, chooseQr, item.action.id);
+        else if (item.action) {
           const choices = actions.filter(a => a.type === item.action.type).map(a => [`${a.type}:${a.id}`, a.label]), selected = `${item.action.type}:${item.action.id}`;
           if (!choices.some(c => c[0] === selected)) choices.push([selected, '未注册动作（保留）']);
           field(inspector, '执行动作', { value: selected, choices, onChange: v => mutateSelected('修改执行动作', selected => {
@@ -738,6 +771,7 @@ export function createFeature({ dependencies }) {
     function activate(id) {
       if (!mounted) return;
       pausePreviews();
+      if (!activePage && id) Object.assign(config, dependencies.getRadialConfig());
       activePage = id;
       if (visible('triggers')) {
         if (!triggerFields.length) buildTriggers();
@@ -752,10 +786,10 @@ export function createFeature({ dependencies }) {
         renderEditor(); renderAppearance(); renderPreviews();
         previews.forEach(p => { if (visible(p.pageId)) observer?.observe(p.canvas); });
       }
-      if (visible('actions') || visible('appearance') || visible('schemes')) loadLibraries();
+      if (visible('actions') || visible('appearance') || visible('schemes') || visible('toolbar')) loadLibraries();
     }
     detachObserver = () => { mounted = false; pausePreviews(); offIcons?.(); offSchemes(); };
-    return activate;
+    return { activate, pickIcon };
   }
   return { mountRadialSettings, destroyRadialSettings };
 }

@@ -48,6 +48,17 @@ export function createFeature({ state, dependencies }) {
   const MESSAGE = '#chat .mes[mesid]';
   const CONTROL = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
 
+  // A press can have a floor without a text range. Both snapshots expire together.
+  function captureFloorTarget(mesEl, selectionCtx = null, frame = null, container = null) {
+    const id = mesEl?.getAttribute('mesid');
+    if (!/^(0|[1-9]\d*)$/.test(id)) return null;
+    const mesId = Number(id);
+    const message = dependencies.getHostContext()?.chat?.[mesId];
+    return { mesEl, mesId, selectionCtx,
+      source: { chatId: dependencies.getCurrentChatId(), message, text: message?.mes, swipe: message?.swipe_id, frame, container },
+    };
+  }
+
   // Only the focused document owns a live selection. Browsers keep independent,
   // non-collapsed ranges in background frames long after leaving those cards.
   function getSelectionInfo() {
@@ -65,17 +76,11 @@ export function createFeature({ state, dependencies }) {
       const el = node.nodeType === 1 ? node : node.parentElement;
       if (el?.closest(CONTROL) || el?.closest('button')) return null;
       const mesEl = (frame || el)?.closest(MESSAGE);
-      const id = mesEl?.getAttribute('mesid');
-      if (!id || !/^\d+$/.test(id)) return null;
-      const mesId = Number(id);
+      if (!mesEl) return null;
       const container = frame ? doc.body : dependencies.getMessageTextContainer(mesEl);
       const selectionCtx = getSelectionContextInElement(container, { win, doc });
       if (!selectionCtx?.selectedText.trim()) return null;
-      const message = dependencies.getHostContext()?.chat?.[mesId];
-      return {
-        mesEl, mesId, selectionCtx,
-        source: { chatId: dependencies.getCurrentChatId(), message, text: message?.mes, swipe: message?.swipe_id, frame, container },
-      };
+      return captureFloorTarget(mesEl, selectionCtx, frame, container);
     } catch {
       // Cross-origin or replaced iframe, or a range detached during a render.
       return null;
@@ -90,6 +95,7 @@ export function createFeature({ state, dependencies }) {
       if (source.chatId !== dependencies.getCurrentChatId() || !mesEl.isConnected ||
           dependencies.getMessageElement(mesId) !== mesEl || dependencies.getHostContext()?.chat?.[mesId] !== message ||
           message?.mes !== source.text || message?.swipe_id !== source.swipe) return false;
+      if (!selectionCtx) return !!message;
       if (frame) {
         if (frame.closest(MESSAGE) !== mesEl || frame.contentDocument?.body !== container) return false;
       } else if (dependencies.getMessageTextContainer(mesEl) !== container) return false;
@@ -115,7 +121,7 @@ export function createFeature({ state, dependencies }) {
 
     for (let i = 0; i < text.length; i++) {
       let ch = text[i];
-      if (ch === '\r') continue;
+      if (ch === '\r' || (opts.compact && /[\s\u200b\ufeff]/.test(ch))) continue;
 
       // 处理 HTML 标签：在原文里经常存在（例如 <quest>xxx</quest> 或 <br>），
       // 但在选区（显示文本）里不会包含标签本体，导致无法匹配。
@@ -181,7 +187,7 @@ export function createFeature({ state, dependencies }) {
 
       // 统一空白：不同换行/空格都归一为一个空格，且连续空白折叠
       if (/\s/.test(ch)) {
-        if (lastWasSpace) continue;
+        if (opts.compact || lastWasSpace) continue;
         ch = ' ';
         lastWasSpace = true;
       } else {
@@ -191,10 +197,52 @@ export function createFeature({ state, dependencies }) {
       const lower = ch.toLowerCase();
       out += lower;
       // 注意：out 的索引是 UTF-16 code unit；这里 ch 是单个 code unit（我们按 i 遍历）
-      map.push(i);
+      for (let j = 0; j < lower.length; j++) map.push(i);
     }
 
     return { norm: out, map };
+  }
+
+  // Range.toString() omits paragraph breaks. Use quick edit's source projection,
+  // but never use its approximate position tie-breaker for a write.
+  function locateUniqueSelection(raw, { displayText, start, end, selectedText }, patterns) {
+    if (typeof raw !== 'string' || !selectedText || start < 0 || end > displayText.length ||
+        displayText.slice(start, end) !== selectedText) return null;
+    const source = normalizeAndMap(raw, { ignoreHtmlTags: true, treatBrAsNewline: false, compact: true });
+    const visible = normalizeAndMap(displayText, { compact: true });
+    const exact = source.norm === visible.norm;
+    const ranges = [];
+    let pos = 0;
+    for (let i = start; i < end;) {
+      const token = patterns.find(p => i + p.length <= end && displayText.startsWith(p, i));
+      if (!token) { i++; continue; }
+      while (pos < visible.map.length && visible.map[pos] < i) pos++;
+      if (visible.map[pos] !== i) return null;
+      const offset = exact ? pos : anchoredOffset(source.norm, visible.norm, pos, token.length);
+      const from = source.map[offset];
+      if (from == null || !raw.startsWith(token, from) || from < (ranges.at(-1)?.end ?? 0)) return null;
+      ranges.push({ start: from, end: from + token.length });
+      i += token.length;
+    }
+    return ranges;
+  }
+
+  // Require a unique local phrase in both texts. Opposite anchors must agree.
+  function anchoredOffset(source, visible, pos, size) {
+    let result = -1;
+    for (const width of [32, 16, 8, 4, 2]) {
+      for (const [left, right] of [[width,width], [width,0], [0,width]]) {
+        const begin = Math.max(0, pos - left);
+        const phrase = visible.slice(begin, pos + size + right);
+        if (phrase.length < size + 2 || visible.indexOf(phrase) !== visible.lastIndexOf(phrase)) continue;
+        const hit = source.indexOf(phrase);
+        if (hit < 0 || hit !== source.lastIndexOf(phrase)) continue;
+        const offset = hit + pos - begin;
+        if (result !== -1 && result !== offset) return -1;
+        result = offset;
+      }
+    }
+    return result;
   }
 
   function commonSuffixLen(a, b) {
@@ -394,5 +442,5 @@ export function createFeature({ state, dependencies }) {
     return best;
   }
 
-  return { getSelectionContextInElement, getSelectionInfo, isSelectionCurrent, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
+  return { captureFloorTarget, getSelectionContextInElement, getSelectionInfo, isSelectionCurrent, locateUniqueSelection, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
 }
