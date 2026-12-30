@@ -16,7 +16,7 @@ export function mountToolbarEditor(host, {
       </div>
     </div>
     <div class="stcj-bars-options">
-      <div class="stcj-bars-switch" role="group" aria-label="当前悬浮条方向">
+      <div class="stcj-segment" role="group" aria-label="当前悬浮条方向">
         <button type="button" data-orientation="vertical">↕ 竖向</button>
         <button type="button" data-orientation="horizontal">↔ 横向</button>
       </div>
@@ -42,6 +42,7 @@ export function mountToolbarEditor(host, {
         <div class="stcj-bars-caption"><b>添加按钮</b><span class="stcj-bars-insert-hint"></span></div>
         <input type="search" class="text_pole stcj-button-search" placeholder="搜索按钮" aria-label="搜索可添加按钮">
         <div class="stcj-bars-palette"></div>
+        <p class="stcj-settings-note stcj-palette-empty" role="status" hidden>没有匹配的按钮，试试其他关键词。</p>
       </div>
     </div>`;
 
@@ -70,7 +71,12 @@ export function mountToolbarEditor(host, {
   const search = find('.stcj-button-search');
   function filterButtons() {
     const query = search.value.trim().toLowerCase();
-    for (const button of palette.children) button.hidden = !button.textContent.toLowerCase().includes(query);
+    let matches = 0;
+    for (const button of palette.children) {
+      button.hidden = !button.textContent.toLowerCase().includes(query);
+      if (!button.hidden) matches++;
+    }
+    find('.stcj-palette-empty').hidden = matches > 0;
   }
   search.addEventListener('input', filterButtons);
   const position = find('#stcj-toolbar-position');
@@ -253,6 +259,7 @@ export function mountToolbarEditor(host, {
   function dropdown(title, panel) {
     panel.popover = 'auto';
     panel.classList.add('stcj-add-menu');
+    panel.setAttribute('aria-label', title);
     host.append(panel);
     const trigger = document.createElement('button');
     trigger.type = 'button';
@@ -260,6 +267,7 @@ export function mountToolbarEditor(host, {
     trigger.popoverTargetElement = panel;
     panel.addEventListener('toggle', event => {
       if (event.newState !== 'open') return;
+      panel.querySelector('input[type=search]')?.focus({ preventScroll: true });
       const rect = trigger.getBoundingClientRect();
       panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
       const above = innerHeight - rect.bottom < 275 && rect.top > innerHeight - rect.bottom;

@@ -389,7 +389,7 @@ export function createFeature({ dependencies }) {
         return true;
       }
       const scope = card(appearanceControls, '轮盘外观作用域'); menuPicker(scope, '外观编辑轮盘');
-      themeSelect = field(scope, '设置窗口主题', { choices: [['host', '跟随酒馆'], ['light', '清亮浅色'], ['dark', '柔和深色']], value: config.panelTheme, onChange: v => { config.panelTheme = v; syncPanelThemeUI(); save(undefined, { preview: false }); } });
+      themeSelect = field(scope, '设置窗口主题', { choices: [['host', '跟随酒馆'], ['light', '博物馆暖白'], ['dark', '现代深色']], value: config.panelTheme, onChange: v => { config.panelTheme = v; syncPanelThemeUI(); save(undefined, { preview: false }); } });
       if (menu.id !== 'main') {
         field(scope, '独立二级外观', { type: 'checkbox', value: !!menu.appearance, hint: '关闭时实时继承主轮盘。', onChange: v => { if (!beginAppearanceEdit('切换独立二级外观')) return; menu.appearance = v ? copy(config.appearance) : null; save(); renderAppearance(); renderEditor(); } });
         button(scope, '同步主轮盘外观', () => { if (!beginAppearanceEdit('同步主轮盘外观')) return; menu.appearance = copy(config.appearance); save(); renderAppearance(); renderEditor(); });

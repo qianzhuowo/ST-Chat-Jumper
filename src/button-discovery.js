@@ -66,11 +66,29 @@ function candidates(scope, row, key) {
   return matches;
 }
 
-export function discoverButtons(row) {
-  const result = [];
+function usable(el, scope, row) {
+  return el?.isConnected && !el.closest(':disabled,[disabled],[aria-disabled="true"],[data-running="1"],.disabled,[inert]') &&
+    (scope !== 'floor' || el.dataset.index == null || el.dataset.index === row.getAttribute('mesid'));
+}
+
+// Snapshot for the settings list only. Never persist availability or retain elements.
+export function discoverButtons(row, saved = []) {
+  const groups = new Map();
   for (const scope of Object.keys(areas)) {
-    if (scope === 'floating') continue; // Only inspect floating widgets on explicit point-pick.
-    for (const target of candidates(scope, row).values()) if (target) result.push(target.item);
+    if (scope !== 'floating') groups.set(scope, candidates(scope, row));
+  }
+  const result = [];
+  function add(item, target) {
+    const state = !target ? '未检测到' : usable(target.el, item.scope, row) ? '可用' : '暂不可用';
+    result.push({ item, source: areas[item.scope][0], state });
+  }
+  for (const item of saved) {
+    const matches = groups.get(item.scope) ?? candidates(item.scope, row, item.key);
+    add(item, matches.get(item.key));
+    matches.delete(item.key);
+  }
+  for (const matches of groups.values()) {
+    for (const target of matches.values()) if (target) add(target.item, target);
   }
   return result;
 }
@@ -90,8 +108,7 @@ function identify(target) {
 
 export function invokeButton(item, row, notify) {
   const el = candidates(item.scope, row, item.key).get(item.key)?.el;
-  if (!el?.isConnected || el.closest(':disabled,[disabled],[aria-disabled="true"],[data-running="1"],.disabled,[inert]') ||
-      (item.scope === 'floor' && el.dataset.index != null && el.dataset.index !== row.getAttribute('mesid'))) {
+  if (!usable(el, item.scope, row)) {
     notify('找不到唯一可用的「' + item.label + '」，请检查插件或重新拾取。');
     return false;
   }

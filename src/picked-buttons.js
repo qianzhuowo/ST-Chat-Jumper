@@ -27,7 +27,7 @@ export function mountButtonDiscovery(page, getHostContext, getReadingMessage, re
   panel.innerHTML = `<summary>第三方按钮 · 发现与拾取</summary>
     <p class="stcj-settings-note">加入后，可在悬浮条的添加区或轮盘的「第三方按钮」中选用。楼层按钮跟随选区、长按或当前阅读楼层。仅添加可信插件。</p>
     <div class="stcj-editor-tools"><button type="button">重新扫描</button><button type="button">从页面拾取</button></div>
-    <input class="text_pole" type="search" aria-label="搜索插件按钮" placeholder="搜索插件按钮">
+    <input class="text_pole" type="search" aria-label="搜索插件按钮" placeholder="搜索名称、来源或状态">
     <div role="status"></div><div class="stcj-discovery-list"></div>`;
   page.append(panel);
   const [scan, pick] = panel.querySelectorAll('button');
@@ -35,24 +35,48 @@ export function mountButtonDiscovery(page, getHostContext, getReadingMessage, re
   const status = panel.querySelector('[role="status"]');
   const list = panel.lastElementChild;
   const same = (a, b) => a.scope === b.scope && a.key === b.key;
-  let found = [];
+  const empty = document.createElement('p');
+  empty.className = 'stcj-settings-note';
+  empty.setAttribute('role', 'status');
+  list.after(empty);
+  function filter() {
+    const text = query.value.trim().toLowerCase();
+    let count = 0;
+    for (const row of list.children) {
+      row.hidden = !row.dataset.search.includes(text) && !row.dataset.status.startsWith(text);
+      if (!row.hidden) count++;
+    }
+    empty.hidden = count > 0;
+    empty.textContent = text ? '没有匹配的按钮，试试其他关键词。' : '暂无按钮，可试试从页面拾取。';
+  }
   function render() {
     list.replaceChildren();
-    const entries = saved(getHostContext());
-    for (const item of [...entries, ...found.filter(f => !entries.some(e => same(e, f)))]) {
-      if (!item.label.toLowerCase().includes(query.value.trim().toLowerCase())) continue;
+    for (const { item, source, state } of discoverButtons(getReadingMessage(), saved(getHostContext()))) {
       const row = document.createElement('div');
       const name = document.createElement('span');
-      name.textContent = item.label;
+      const prefix = source + ' · ';
+      name.textContent = item.label.startsWith(prefix) ? item.label.slice(prefix.length) : item.label;
+      const meta = document.createElement('span');
+      meta.className = 'stcj-discovery-meta';
+      const badge = document.createElement('span');
+      badge.className = 'stcj-status-pill';
+      badge.dataset.state = state === '可用' ? 'available' : 'unavailable';
+      badge.textContent = state;
+      meta.append(source, badge);
+      name.append(meta);
+      row.dataset.status = state;
+      row.dataset.search = `${item.label} ${source} ${item.id ? '已加入' : ''}`.toLowerCase();
       name.title = item.key;
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = item.id ? '移除' : '加入';
+      button.setAttribute('aria-label', `${button.textContent} ${item.label}`);
+      if (item.id) button.className = 'stcj-discovery-remove';
       button.onclick = () => change(item);
       row.append(name, button);
       list.append(row);
     }
-    if (!list.childElementCount) list.textContent = '暂无匹配按钮。可试试从页面拾取。';
+    filter();
   }
   function change(item) {
     const ctx = getHostContext();
@@ -73,11 +97,10 @@ export function mountButtonDiscovery(page, getHostContext, getReadingMessage, re
   }
   scan.onclick = () => {
     status.textContent = '';
-    found = discoverButtons(getReadingMessage());
     render();
   };
   panel.ontoggle = () => { if (panel.open) scan.click(); };
-  query.oninput = render;
+  query.oninput = filter;
   let disposePick;
   pick.onclick = () => {
     disposePick = pickButton(panel.closest('dialog'), item => {

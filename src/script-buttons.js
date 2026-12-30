@@ -64,6 +64,11 @@ function confirmJavaScript(button) {
   });
 }
 
+function showTrust(badge, trusted) {
+  badge.dataset.state = trusted ? 'trusted' : 'pending';
+  badge.textContent = trusted ? 'JS · 已信任' : 'JS · 待确认';
+}
+
 async function run(id, options) {
   // A toolbar may still hold an old action after an edit or deletion.
   const button = readButtons().find(item => item.id === id);
@@ -78,6 +83,8 @@ async function run(id, options) {
       if (entry !== current() || entry.script !== button.script || entry.language !== 'javascript') throw new Error('脚本已变化，请重新运行');
       entry.trusted = true;
       ctx.saveSettingsDebounced();
+      const badge = globalThis.document?.getElementById?.('stcj-trust-' + id);
+      if (badge) showTrust(badge, true);
     }
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     return new AsyncFunction('ctx', '"use strict";\n' + button.script)(context());
@@ -162,7 +169,7 @@ export function mountScriptButtons(container, register) {
     if (asJson(buttons).length > MAX_JSON) throw new Error('按钮库超过 200 万字符上限');
     const settings = ctx.extensionSettings[EXT_SETTINGS_KEY] ??= {};
     // Only local edits retain trust. fields() strips it from imports and exports.
-    const trusted = new Set((settings.scriptButtons || []).filter(b => b?.trusted === true).map(b => b.id));
+    const trusted = trustedIds();
     settings.scriptButtons = buttons.map(item => trusted.has(item.id) ? { ...item, trusted: true } : item);
     settings.scriptExampleInitialized = true; // Persist removal as well as edits.
     ctx.saveSettingsDebounced();
@@ -178,10 +185,16 @@ export function mountScriptButtons(container, register) {
     return node;
   }
 
+  function trustedIds() {
+    const entries = context()?.extensionSettings?.[EXT_SETTINGS_KEY]?.scriptButtons;
+    return new Set(Array.isArray(entries) ? entries.filter(b => b?.trusted === true).map(b => b.id) : []);
+  }
+
   function showList() {
+    const trusted = trustedIds();
     body.replaceChildren();
     const controls = tools();
-    button(controls, '新增脚本', () => edit());
+    button(controls, '新增脚本', () => edit()).classList.add('stcj-primary');
     button(controls, '导入 JSON', () => transfer(false));
     const buttons = readButtons();
     button(controls, '导出 JSON', () => transfer(true)).disabled = !buttons.length;
@@ -189,7 +202,13 @@ export function mountScriptButtons(container, register) {
     body.append(list);
     for (const item of buttons) {
       const row = element('div', 'stcj-script-row');
-      const title = button(row, item.label, () => edit(item));
+      const title = button(row, '', () => edit(item));
+      const badge = element('span', 'stcj-status-pill', 'STscript');
+      if (item.language === 'javascript') {
+        badge.id = 'stcj-trust-' + item.id;
+        showTrust(badge, trusted.has(item.id));
+      }
+      title.append(element('span', 'stcj-script-label', item.label), badge);
       title.classList.add('stcj-script-name');
       title.title = item.label;
       tool(row, '运行', 'play', () => run(item.id));

@@ -120,8 +120,8 @@ export function createFeature({ state, dependencies }) {
             <div class="stcj-sidebar-footer">
               <div class="stcj-sidebar-theme-box" role="group" aria-label="窗口主题快捷切换">
                 <button type="button" data-panel-theme-btn="host" title="跟随酒馆主题">跟随</button>
-                <button type="button" data-panel-theme-btn="light" title="清亮浅色主题">浅色</button>
-                <button type="button" data-panel-theme-btn="dark" title="柔和深色主题">深色</button>
+                <button type="button" data-panel-theme-btn="light" title="博物馆暖白主题">浅色</button>
+                <button type="button" data-panel-theme-btn="dark" title="现代深色主题">深色</button>
               </div>
               <div class="stcj-sidebar-meta">
                 <span class="stcj-version-pill">轮盘 v${RADIAL_CONFIG_VERSION}</span>
@@ -245,12 +245,11 @@ export function createFeature({ state, dependencies }) {
             <input id="stcj-range-step-input" class="text_pole stcj-settings-range-input" type="number" min="1" step="1" value="${dependencies.getRangeStep()}" title="区间激活后点击 ◀/▶ 每次平移的楼层数（默认 ${constants.DEFAULT_RANGE_STEP}）" />
           </div>
           <div class="stcj-settings-range-cell stcj-settings-range-mode-cell">
-            <label class="stcj-settings-range-label" for="stcj-range-mode-toggle">翻页模式</label>
-            <button id="stcj-range-mode-toggle" class="stcj-range-mode-toggle ${dependencies.getRangePagingMode() === 'shift' ? 'is-shift' : 'is-expand'}" type="button" title="左：扩展模式；右：平移模式" aria-label="区间翻页模式切换" aria-pressed="${dependencies.getRangePagingMode() === 'shift' ? 'true' : 'false'}">
-              <span class="stcj-range-mode-label stcj-range-mode-label-left">扩展</span>
-              <span class="stcj-range-mode-label stcj-range-mode-label-right">平移</span>
-              <span class="stcj-range-mode-thumb" aria-hidden="true"></span>
-            </button>
+            <span class="stcj-settings-range-label" id="stcj-mode-label">翻页模式</span>
+            <div id="stcj-range-mode-toggle" class="stcj-segment" role="group" aria-labelledby="stcj-mode-label">
+              <button type="button" data-mode="expand">扩展</button>
+              <button type="button" data-mode="shift">平移</button>
+            </div>
           </div>
         </div>
         <label class="stcj-navigation-render"><input type="checkbox" id="stcj-navigation-render">跳转和翻页后自动渲染前端界面</label>
@@ -352,18 +351,17 @@ export function createFeature({ state, dependencies }) {
       });
     }
 
-    const rangeModeToggle = document.getElementById('stcj-range-mode-toggle');
-    if (rangeModeToggle) {
-      rangeModeToggle.addEventListener('click', () => {
-        const current = dependencies.getRangePagingMode();
-        const next = current === 'shift' ? 'expand' : 'shift';
-        dependencies.saveRangePagingMode(next);
-        rangeModeToggle.classList.toggle('is-shift', next === 'shift');
-        rangeModeToggle.classList.toggle('is-expand', next !== 'shift');
-        rangeModeToggle.setAttribute('aria-pressed', next === 'shift' ? 'true' : 'false');
-        rangeModeToggle.title = next === 'shift' ? '当前：平移模式（右）' : '当前：扩展模式（左）';
-      });
+    const modes = page.querySelectorAll('#stcj-range-mode-toggle button');
+    function showMode(mode) {
+      modes.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
     }
+    showMode(dependencies.getRangePagingMode());
+    modes.forEach(button => button.addEventListener('click', () => {
+      const mode = button.dataset.mode;
+      if (mode === dependencies.getRangePagingMode()) return;
+      dependencies.saveRangePagingMode(mode);
+      showMode(mode);
+    }));
 
     function refreshProviders() {
       dependencies.refreshButtonLayout();
