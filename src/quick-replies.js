@@ -45,46 +45,6 @@ export function qrLabel(item) {
   return item.qrCustomLabel || (!item.label.startsWith('QR · ') && item.qrCustomLabel === undefined) ? item.label : qr.title;
 }
 
-export function qrPicker(parent, onPick, selected = '', popup = false) {
-  const panel = document.createElement(popup ? 'div' : 'details');
-  panel.className = 'stcj-qr-picker';
-  panel.innerHTML = `<summary></summary><select class="text_pole" aria-label="快速回复集"></select>
-    <input type="search" class="text_pole" placeholder="搜索快速回复" aria-label="搜索快速回复">
-    <div class="stcj-bars-palette"></div>`;
-  const [summary, select, search, list] = panel.children;
-  summary.textContent = selected ? resolveQr(selected)?.label || '快捷回复已失效，重新选择' : '＋ 添加快捷回复 (QR)';
-  if (popup) summary.remove();
-  function render() {
-    list.replaceChildren();
-    const scope = select.selectedIndex > 0 ? select.value : null;
-    const query = search.value.trim().toLowerCase();
-    for (const action of listQuickReplies(scope)) {
-      if (!action.label.toLowerCase().includes(query)) continue;
-      const button = document.createElement('button');
-      button.type = 'button'; button.className = 'stcj-mini-btn';
-      button.textContent = action.label; button.disabled = selected === action.id;
-      button.onclick = () => {
-        const current = resolveQr(action.id);
-        if (!current) return render();
-        if (!popup) panel.open = false;
-        onPick(current);
-      };
-      list.append(button);
-    }
-    if (!list.childElementCount) list.textContent = '没有匹配的按钮，请切换快速回复集或更改搜索词。';
-  }
-  panel.ontoggle = event => {
-    if (popup ? event.newState !== 'open' : !panel.open) return;
-    select.replaceChildren(new Option('当前页面', ''));
-    for (const name of globalThis.quickReplyApi?.listSets?.() || []) select.add(new Option(name, name));
-    search.value = '';
-    render();
-  };
-  select.onchange = search.oninput = render;
-  parent.append(panel);
-  return panel;
-}
-
 // Neither host persists a set UUID. Only an observed rename of the same set object is reliable.
 export function renameQrRefs(config, before, after) {
   let changed = false;
@@ -108,13 +68,12 @@ export function renameQrRefs(config, before, after) {
 
 export function watchQuickReplies(services) {
   const names = new WeakMap();
-  let previous, timer;
+  let previous, timer, chatChanged = false;
   function refresh() {
     const api = globalThis.quickReplyApi;
-    if (!api?.listSets || !api.getSetByName) return;
     const ctx = window.SillyTavern.getContext();
-    for (const name of api.listSets()) {
-      const set = api.getSetByName(name);
+    for (const name of api?.listSets?.() ?? []) {
+      const set = api.getSetByName?.(name);
       if (!set) continue;
       const before = names.get(set);
       names.set(set, name);
@@ -126,15 +85,19 @@ export function watchQuickReplies(services) {
       }).catch(error => console.warn('[STCJ] QR scheme rename', error));
     }
     const signature = JSON.stringify(listQuickReplies().map(a => [a.label, a.icon]));
-    if (signature !== previous) {
+    if (signature !== previous || chatChanged) {
       previous = signature;
-      services.refreshButtonLayout();
+      chatChanged = false;
+      services.refreshActionProviders();
     }
   }
   function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 180); }
   const ctx = window.SillyTavern.getContext();
   for (const type of ['APP_READY', 'CHAT_CHANGED', 'SETTINGS_UPDATED']) {
-    if (ctx.eventTypes?.[type]) ctx.eventSource.on(ctx.eventTypes[type], schedule);
+    if (ctx.eventTypes?.[type]) ctx.eventSource.on(ctx.eventTypes[type], () => {
+      if (type === 'CHAT_CHANGED') chatChanged = true;
+      schedule();
+    });
   }
   for (const type of ['change', 'input', 'click']) document.addEventListener(type, event => {
     if (event.target.closest?.('[id^="qr--"], [class*="qr--"], .popup')) schedule();

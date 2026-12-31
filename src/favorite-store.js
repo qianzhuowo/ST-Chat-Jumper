@@ -35,9 +35,6 @@ export function createFeature({ state, dependencies }) {
     try {
       const ctx = window.SillyTavern?.getContext?.();
       if (!ctx?.chatMetadata || typeof ctx.chatMetadata !== 'object') return null;
-      if (ctx.chatMetadata[constants.FAVORITES_METADATA_KEY] == null) {
-        ctx.chatMetadata[constants.FAVORITES_METADATA_KEY] = [];
-      }
       return ctx.chatMetadata;
     } catch {
       return null;
@@ -196,22 +193,6 @@ export function createFeature({ state, dependencies }) {
     return item;
   }
 
-  function applyFavoriteItemUpdate(item, mesId, message) {
-    if (!item || !message) return item;
-    const snapshot = resolveFavoriteMessageSnapshot(item, message);
-    const normalizedText = dependencies.normalizeFavoriteText(snapshot.text || dependencies.getMessageContentText(message) || '');
-    item.messageId = Math.max(0, Math.round(Number(mesId) || 0));
-    item.swipeIndex = dependencies.normalizeFavoriteSwipeIndex(snapshot.swipeIndex);
-    if (normalizedText) {
-      item.previewText = normalizedText.slice(0, 160);
-      item.textHash = dependencies.computeTextHash(normalizedText);
-    }
-    item.sender = String(message?.name || item.sender || '');
-    item.sendDate = message?.send_date == null ? '' : String(message.send_date);
-    item.updatedAt = Date.now();
-    return item;
-  }
-
   function syncFavoriteItemsToMetadata(chatId = dependencies.getCurrentChatId(), metadata = ensureFavoritesMetadata(), snapshot = state.favorites.favoriteItems) {
     if (!chatId || !metadata) return false;
     metadata[constants.FAVORITES_METADATA_KEY] = snapshot.map((item, index) => normalizeFavoriteItem(item, index));
@@ -326,8 +307,7 @@ export function createFeature({ state, dependencies }) {
       renderable,
     });
 
-    // 只有成功读取后才回写规范化结构，禁止解析失败时覆盖旧数据。
-    if (metadata) metadata[constants.FAVORITES_METADATA_KEY] = state.favorites.favoriteItems;
+    // 规范化与定位只供当前视图使用，元数据仅在用户主动增删或改备注时写入。
     if (state.favorites.favoriteQuickMenuId && !state.favorites.favoriteItems.some((item) => item.id === state.favorites.favoriteQuickMenuId)) {
       state.favorites.favoriteQuickMenuId = null;
     }
@@ -386,16 +366,27 @@ export function createFeature({ state, dependencies }) {
       return { mesId: item?.messageId ?? -1, message: null, status: 'missing' };
     }
 
-    const exactId = Math.max(0, Math.min(messages.length - 1, Math.round(Number(item.messageId) || 0)));
+    // 越界楼层仍可按指纹找回，但不能把最后一楼当作原楼层。
+    const exactId = Math.round(Number(item.messageId));
     const exactMessage = messages[exactId];
-    if (exactMessage && (isFavoriteFingerprintMatch(item, exactMessage) || isFavoriteMetadataMatch(item, exactMessage))) {
-      return { mesId: exactId, message: exactMessage, status: 'exact' };
+    if (exactMessage) {
+      const snapshot = resolveFavoriteMessageSnapshot(item, exactMessage);
+      if (snapshot.matched) {
+        const moved = item.swipeIndex >= 0 && snapshot.swipeIndex !== item.swipeIndex;
+        return { mesId: exactId, message: exactMessage, status: moved ? 'fallback' : 'exact' };
+      }
+      if (isFavoriteMetadataMatch(item, exactMessage)) {
+        return { mesId: exactId, message: exactMessage, status: exactMessage.tt_swipe_cold ? 'pending' : 'changed' };
+      }
     }
 
     const indexedIds = item.textHash ? getCurrentChatIndex(messages).get(item.textHash) : null;
     if (indexedIds?.length) {
       const mesId = indexedIds.reduce((best, id) => Math.abs(id - exactId) < Math.abs(best - exactId) ? id : best, indexedIds[0]);
-      return { mesId, message: messages[mesId], status: 'fallback' };
+      // An edit can invalidate the index without changing the chat length.
+      if (isFavoriteFingerprintMatch(item, messages[mesId])) {
+        return { mesId, message: messages[mesId], status: 'fallback' };
+      }
     }
 
     const nearby = findFavoriteByRange(item, messages, exactId - 12, exactId + 12);
@@ -405,21 +396,8 @@ export function createFeature({ state, dependencies }) {
     if (full) return full;
 
     // 收藏属于当前聊天的 metadata；文本/分支被编辑后仍保留原楼层作为可用回退。
-    if (exactMessage) return { mesId: exactId, message: exactMessage, status: 'fallback' };
+    if (exactMessage) return { mesId: exactId, message: exactMessage, status: exactMessage.tt_swipe_cold ? 'pending' : 'changed' };
     return { mesId: exactId, message: null, status: 'missing' };
-  }
-
-  function ensureFavoriteResolved(item, resolution) {
-    if (!item || !resolution?.message) return resolution;
-    if (resolution.status === 'missing') return resolution;
-    const snapshot = resolveFavoriteMessageSnapshot(item, resolution.message);
-    if (!snapshot.matched) return resolution;
-    if (item.messageId === resolution.mesId
-      && resolution.status === 'exact'
-      && dependencies.normalizeFavoriteSwipeIndex(item.swipeIndex) === dependencies.normalizeFavoriteSwipeIndex(snapshot.swipeIndex)) return resolution;
-    applyFavoriteItemUpdate(item, resolution.mesId, resolution.message);
-    scheduleFavoritesSave();
-    return resolution;
   }
 
   function findFavoriteIndexByIdentity(candidate) {
@@ -506,11 +484,17 @@ export function createFeature({ state, dependencies }) {
   function getFavoriteStatusLabel(status, snapshot) {
     if (status === 'missing') return '楼层失效';
     if (snapshot?.swipeMissing) return '分支已删';
+    if (status === 'fallback') return '已重定位';
+    if (status === 'pending') return '待加载';
+    if (status === 'changed') return '内容失效';
     return '';
   }
 
   function getFavoriteStatusDescription(status, snapshot) {
     if (status === 'missing') return '原收藏楼层已不存在或无法定位。';
+    if (status === 'fallback') return '在其他楼层或分支找到收藏内容，未改写收藏。';
+    if (status === 'pending') return '历史分支尚未加载，打开详情后核对。';
+    if (status === 'changed') return '原文或分支未匹配，跳转仅返回原楼层。';
     if (snapshot?.swipeMissing) {
       const swipeText = dependencies.formatFavoriteSwipeLabel(snapshot.swipeIndex);
       return swipeText
@@ -556,7 +540,7 @@ export function createFeature({ state, dependencies }) {
     const messages = getCurrentChatMessages();
     return state.favorites.favoriteItems
       .map((item) => {
-        const resolution = ensureFavoriteResolved(item, resolveFavoriteTarget(item, messages));
+        const resolution = resolveFavoriteTarget(item, messages);
         return {
           item,
           resolution,
@@ -599,5 +583,5 @@ export function createFeature({ state, dependencies }) {
     return saveExplicitFavoriteChange();
   }
 
-  return { getCurrentChatMessages, ensureFavoritesMetadata, isFavoriteTextMatch, isFavoriteMetadataMatch, resolveFavoriteMessageSnapshot, normalizeFavoriteItem, parseStoredFavoriteRecords, hydrateLegacyFavoriteItem, applyFavoriteItemUpdate, syncFavoriteItemsToMetadata, persistFavoritesSnapshot, flushPendingFavoriteSnapshot, flushAllPendingFavoriteSnapshots, persistFavoritesNow, scheduleFavoritesSave, saveExplicitFavoriteChange, touchFavoritesUI, refreshFavoritesFromMetadata, buildFavoriteItemFromMessage, isFavoriteFingerprintMatch, findFavoriteByRange, getCurrentChatIndex, resolveFavoriteTarget, ensureFavoriteResolved, findFavoriteIndexByIdentity, getFavoriteItemById, getRecentFavoriteItems, getFavoriteQuickLabel, getFavoriteListSummary, getFavoriteResolvedSnapshot, getFavoriteResolvedSwipeIndex, hasMultipleFavoriteSwipesOnSameFloor, isFavoriteCurrentDisplayedSwipe, buildFavoriteCurrentBranchBadgeHtml, getFavoriteStatusLabel, getFavoriteStatusDescription, getFavoriteSortModeLabel, sortFavoriteItems, buildFavoriteDetailEntries, addFavorite, removeFavoriteById, updateFavoriteNoteById };
+  return { getCurrentChatMessages, ensureFavoritesMetadata, isFavoriteTextMatch, isFavoriteMetadataMatch, resolveFavoriteMessageSnapshot, normalizeFavoriteItem, parseStoredFavoriteRecords, hydrateLegacyFavoriteItem, syncFavoriteItemsToMetadata, persistFavoritesSnapshot, flushPendingFavoriteSnapshot, flushAllPendingFavoriteSnapshots, persistFavoritesNow, scheduleFavoritesSave, saveExplicitFavoriteChange, touchFavoritesUI, refreshFavoritesFromMetadata, buildFavoriteItemFromMessage, isFavoriteFingerprintMatch, findFavoriteByRange, getCurrentChatIndex, resolveFavoriteTarget, findFavoriteIndexByIdentity, getFavoriteItemById, getRecentFavoriteItems, getFavoriteQuickLabel, getFavoriteListSummary, getFavoriteResolvedSnapshot, getFavoriteResolvedSwipeIndex, hasMultipleFavoriteSwipesOnSameFloor, isFavoriteCurrentDisplayedSwipe, buildFavoriteCurrentBranchBadgeHtml, getFavoriteStatusLabel, getFavoriteStatusDescription, getFavoriteSortModeLabel, sortFavoriteItems, buildFavoriteDetailEntries, addFavorite, removeFavoriteById, updateFavoriteNoteById };
 }

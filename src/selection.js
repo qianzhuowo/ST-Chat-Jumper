@@ -213,16 +213,14 @@ export function createFeature({ state, dependencies }) {
     const exact = source.norm === visible.norm;
     const ranges = [];
     let pos = 0;
-    for (let i = start; i < end;) {
-      const token = patterns.find(p => i + p.length <= end && displayText.startsWith(p, i));
-      if (!token) { i++; continue; }
+    for (const match of selectedText.matchAll(patterns)) {
+      const token = match[0], i = start + match.index;
       while (pos < visible.map.length && visible.map[pos] < i) pos++;
       if (visible.map[pos] !== i) return null;
       const offset = exact ? pos : anchoredOffset(source.norm, visible.norm, pos, token.length);
       const from = source.map[offset];
       if (from == null || !raw.startsWith(token, from) || from < (ranges.at(-1)?.end ?? 0)) return null;
       ranges.push({ start: from, end: from + token.length });
-      i += token.length;
     }
     return ranges;
   }

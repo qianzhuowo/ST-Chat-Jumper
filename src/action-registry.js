@@ -2,7 +2,7 @@ import { pickedActions } from './picked-buttons.js';
 import { listScriptButtons } from './script-buttons.js';
 import { listQuickReplies, resolveQr } from './quick-replies.js';
 import { ACTION_CATALOG, toolbarTarget } from './action-catalog.js';
-export const requiredServices = ['getHostContext', 'getReadingMessage', 'handleAction', 'replaceSelectionPunctuation', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshButtonLayout'];
+export const requiredServices = ['getHostContext', 'getReadingMessage', 'captureFloorTarget', 'getMessageTextContainer', 'handleAction', 'replaceSelectionPunctuation', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshActionProviders'];
 
 // DOM lookup and clicks belong to button-discovery.js. Future action providers register
 // a namespaced ID and handler and keep their own host capability checks.
@@ -30,8 +30,8 @@ export function createFeature({ dependencies }) {
         throw new TypeError('Expected namespaced button id (extension.button) and label');
       }
       const remove = registerShortcutAction({ type: 'external', id, label: label.trim(), icon, execute });
-      dependencies.refreshButtonLayout();
-      return () => { if (remove()) dependencies.refreshButtonLayout(); };
+      dependencies.refreshActionProviders();
+      return () => { if (remove()) dependencies.refreshActionProviders(); };
     }
     window.STChatJumper = Object.freeze({ registerButton });
     window.dispatchEvent(new CustomEvent('stcj:ready'));
@@ -65,8 +65,19 @@ export function createFeature({ dependencies }) {
         return false;
       }
       if (index !== undefined) await action.execute({ index });
-      else if (action.type === 'script' && action.requiresSelection) {
-        try { await action.execute({ selectionInfo, replaceSelection: dependencies.replaceSelectionPunctuation }); }
+      else if (action.type === 'script' && (action.requiresSelection || action.useReadingFloor)) {
+        try {
+          if (action.useReadingFloor && !selectionInfo?.selectionCtx) {
+            const row = dependencies.getReadingMessage();
+            const container = row && dependencies.getMessageTextContainer(row);
+            const displayText = container?.textContent;
+            if (!displayText) throw new Error('当前楼层没有可处理的正文');
+            selectionInfo = dependencies.captureFloorTarget(row, {
+              displayText, selectedText: displayText, start: 0, end: displayText.length,
+            }, null, container);
+          }
+          await action.execute({ selectionInfo, replaceSelection: dependencies.replaceSelectionPunctuation });
+        }
         catch (error) {
           dependencies.toastInfo(error.message);
           return false;

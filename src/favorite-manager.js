@@ -11,7 +11,6 @@ export const requiredServices = [
   "buildFavoriteSwipeBadgeHtml",
   "deleteFavoriteByIdWithConfirm",
   "editFavoriteNoteById",
-  "ensureFavoriteResolved",
   "ensureFavoritesPreviewMessageListener",
   "escapeHtml",
   "formatFavoriteSwipeLabel",
@@ -163,27 +162,31 @@ export function createFeature({ state, dependencies }) {
     `;
   }
 
+  // Only rebuild the search index on a model refresh or sort, not on input.
+  let sidebarRows = [];
+
   function renderFavoritesSidebarList(modal, detailEntries) {
     const sidebarList = modal?.querySelector('.stcj-modal-sidebar-list');
     if (!sidebarList) return;
 
-    if (!detailEntries.length) {
-      sidebarList.innerHTML = '<div class="stcj-modal-empty">当前聊天还没有收藏。</div>';
-      return;
-    }
-
+    sidebarRows = [];
     const sidebarEntries = dependencies.sortFavoriteItems(detailEntries, state.favorites.favoritesModalSort);
     sidebarList.innerHTML = sidebarEntries.map((entry, index) => {
       const snapshot = dependencies.getFavoriteResolvedSnapshot(entry.item, entry.resolution);
-      const floor = entry.resolution.status === 'missing' ? '未定位' : dependencies.formatFloorLabel(entry.resolution.mesId);
+      const floor = dependencies.formatFloorLabel(entry.resolution.mesId);
       const swipeIndex = dependencies.getFavoriteResolvedSwipeIndex(entry.item, entry.resolution);
       const summary = dependencies.escapeHtml(dependencies.getFavoriteListSummary(entry.item, entry.resolution));
       const currentBranchBadge = dependencies.buildFavoriteCurrentBranchBadgeHtml(entry.item, entry.resolution, detailEntries);
       const active = entry.item.id === state.favorites.favoritesModalActiveId ? 'is-active' : '';
       const status = dependencies.getFavoriteStatusLabel(entry.resolution.status, snapshot);
+      const { item, resolution } = entry;
+      const search = [item.note, item.sender, item.previewText, snapshot?.matched ? snapshot.text : '',
+        dependencies.formatFloorLabel(item.messageId), floor, `#${item.messageId}`, `#${resolution.mesId}`,
+        dependencies.formatFavoriteSwipeLabel(swipeIndex), status].join('\n').toLowerCase();
+      sidebarRows.push({ entry, search });
       const statusHtml = status ? `<span class="stcj-modal-sidebar-status" title="${dependencies.escapeHtml(dependencies.getFavoriteStatusDescription(entry.resolution.status, snapshot) || status)}">${dependencies.escapeHtml(status)}</span>` : '';
       return `
-        <button class="stcj-modal-sidebar-item ${active}" data-action="focusFavoriteCard" data-fav-id="${entry.item.id}">
+        <button class="stcj-modal-sidebar-item ${active}" data-action="focusFavoriteCard" data-fav-id="${dependencies.escapeHtml(item.id)}" data-status="${resolution.status}">
           <span class="stcj-modal-sidebar-copy">
             <span class="stcj-modal-sidebar-topline">
               <span class="stcj-modal-order">${index + 1}</span>
@@ -195,6 +198,32 @@ export function createFeature({ state, dependencies }) {
         </button>
       `;
     }).join('');
+  }
+
+  function filterFavorites(modal, refresh = false) {
+    const query = modal.querySelector('.stcj-fav-search').value.trim().toLowerCase();
+    const status = modal.querySelector('.stcj-fav-filter').value;
+    const list = modal.querySelector('.stcj-modal-sidebar-list');
+    const previous = state.favorites.favoritesModalActiveId;
+    let first, active, count = 0;
+    sidebarRows.forEach(({ entry, search }, index) => {
+      const actual = entry.resolution.status;
+      const matches = !status || status === actual || (status === 'missing' && actual === 'changed');
+      const visible = matches && search.includes(query);
+      const button = list.children[index];
+      button.hidden = !visible;
+      if (!visible) return;
+      first ??= entry;
+      if (entry.item.id === previous) active = entry;
+      button.querySelector('.stcj-modal-order').textContent = String(++count);
+    });
+    modal.querySelector('.stcj-fav-count').textContent = `${count} / ${sidebarRows.length}`;
+    const empty = modal.querySelector('.stcj-fav-empty-result');
+    empty.hidden = count > 0;
+    empty.textContent = sidebarRows.length ? '没有符合条件的收藏。' : '当前聊天还没有收藏。';
+    if (!refresh) list.scrollTop = 0;
+    if (!refresh && active) return;
+    return showFavoriteDetail(modal, active || first, refresh && !query && !status);
   }
 
   function hydrateFavoritePreviewByMode(mode, container, previewEntries) {
@@ -267,6 +296,19 @@ export function createFeature({ state, dependencies }) {
               </div>
               <div class="stcj-modal-sort-wrap"></div>
             </div>
+            <div class="stcj-fav-filters">
+              <input type="search" class="stcj-fav-search" aria-label="搜索收藏" placeholder="搜索楼层、备注、发送者或正文">
+              <select class="stcj-fav-filter" aria-label="收藏状态">
+                <option value="">全部状态</option>
+                <option value="exact">正常</option>
+                <option value="fallback">已重定位</option>
+                <option value="missing">失效</option>
+                <option value="pending">待加载</option>
+              </select>
+              <span class="stcj-fav-count" role="status"></span>
+              <button type="button" data-action="resetFavoriteFilters">重置</button>
+            </div>
+            <div class="stcj-fav-empty-result stcj-modal-empty" hidden></div>
             <div class="stcj-modal-sidebar-list"></div>
           </aside>
           <main class="stcj-modal-main">
@@ -287,6 +329,8 @@ export function createFeature({ state, dependencies }) {
       </div>
     `;
 
+    modal.querySelector('.stcj-fav-search').addEventListener('input', () => filterFavorites(modal));
+    modal.querySelector('.stcj-fav-filter').addEventListener('change', () => filterFavorites(modal));
     modal.addEventListener('click', async (e) => {
       if (e.target === modal) {
         closeFavoritesManager();
@@ -297,6 +341,11 @@ export function createFeature({ state, dependencies }) {
       const action = actionEl?.getAttribute('data-action');
       if (!action) return;
 
+      if (action === 'resetFavoriteFilters') {
+        resetFavoriteFilters(modal);
+        filterFavorites(modal);
+        return;
+      }
       if (action === 'closeFavoritesManager') {
         closeFavoritesManager();
         return;
@@ -312,7 +361,6 @@ export function createFeature({ state, dependencies }) {
       if (action === 'setFavoritesPreviewMode') {
         state.favorites.favoritesPreviewMode = dependencies.normalizeFavoritePreviewMode(actionEl.getAttribute('data-preview-mode'));
         dependencies.saveFavoritesPreviewMode(state.favorites.favoritesPreviewMode);
-        setFavoriteDetailPreviewLoading(modal);
         await renderFavoritesManager();
         return;
       }
@@ -320,19 +368,16 @@ export function createFeature({ state, dependencies }) {
         state.favorites.favoritesModalSort = dependencies.normalizeFavoriteSortMode(actionEl.getAttribute('data-sort-mode'));
         const sortWrapEl = modal.querySelector('.stcj-modal-sort-wrap');
         if (sortWrapEl) sortWrapEl.innerHTML = dependencies.buildFavoriteSortModeSwitchHtml();
-        const detailEntries = dependencies.buildFavoriteDetailEntries();
-        renderFavoritesSidebarList(modal, detailEntries);
-        setFavoritesSidebarActiveState(modal, state.favorites.favoritesModalActiveId);
+        renderFavoritesSidebarList(modal, sidebarRows.map(row => row.entry));
+        filterFavorites(modal);
         syncFavoritesSidebarState(modal);
         return;
       }
       if (action === 'focusFavoriteCard') {
         const favoriteId = actionEl.getAttribute('data-fav-id');
         if (!favoriteId) return;
-        state.favorites.favoritesModalActiveId = favoriteId;
-        setFavoritesSidebarActiveState(modal, favoriteId);
-        setFavoriteDetailPreviewLoading(modal);
-        await renderFavoritesManager();
+        const row = sidebarRows.find(row => row.entry.item.id === favoriteId);
+        if (row) await showFavoriteDetail(modal, row.entry);
         return;
       }
 
@@ -362,7 +407,14 @@ export function createFeature({ state, dependencies }) {
     return modal;
   }
 
+  function resetFavoriteFilters(modal) {
+    modal.querySelector('.stcj-fav-search').value = '';
+    modal.querySelector('.stcj-fav-filter').value = '';
+  }
+
   function closeFavoritesManager() {
+    sidebarRows = [];
+    ++state.favorites.favoritesRenderSeq;
     state.favorites.favoritesModalOpen = false;
     state.favorites.favoritesSidebarDrawerOpen = false;
     const modal = document.getElementById(constants.FAVORITES_MODAL_ID);
@@ -374,27 +426,20 @@ export function createFeature({ state, dependencies }) {
     const modal = ensureFavoritesModalRoot();
     if (!modal) return;
     syncFavoritesSidebarState(modal);
-    const renderSeq = ++state.favorites.favoritesRenderSeq;
     state.favorites.favoritesModalSort = dependencies.normalizeFavoriteSortMode(state.favorites.favoritesModalSort);
-    const previewMode = dependencies.normalizeFavoritePreviewMode(state.favorites.favoritesPreviewMode);
 
     const detailEntries = dependencies.buildFavoriteDetailEntries();
-    const sidebarList = modal.querySelector('.stcj-modal-sidebar-list');
-    const mainList = modal.querySelector('.stcj-modal-main-list');
+    renderFavoritesSidebarList(modal, detailEntries);
     const headerTitleEl = modal.querySelector('.stcj-modal-title');
     const sortWrapEl = modal.querySelector('.stcj-modal-sort-wrap');
-    const subtitleEl = modal.querySelector('.stcj-modal-subtitle');
     const previewSwitchEl = modal.querySelector('.stcj-modal-preview-switch');
     const mobileSummaryTitleEl = modal.querySelector('.stcj-modal-sidebar-mobile-title');
-    const headRefs = getFavoritesMainHeadRefs(modal);
 
     const modalTitleText = `收藏 · 共 ${state.favorites.favoriteItems.length} 条`;
     if (headerTitleEl) headerTitleEl.textContent = modalTitleText;
     if (mobileSummaryTitleEl) mobileSummaryTitleEl.textContent = modalTitleText;
     if (sortWrapEl) sortWrapEl.innerHTML = dependencies.buildFavoriteSortModeSwitchHtml();
     if (previewSwitchEl) previewSwitchEl.innerHTML = dependencies.buildFavoritePreviewModeSwitchHtml();
-    if (headRefs.title) headRefs.title.textContent = `详情预览 · ${dependencies.getFavoritePreviewModeLabel(previewMode)}`;
-    if (headRefs.note) { headRefs.note.hidden = true; headRefs.note.textContent = ''; }
 
     try {
       const ctx = window.SillyTavern?.getContext?.();
@@ -404,20 +449,43 @@ export function createFeature({ state, dependencies }) {
       updateFavoritesModalSubtitle(modal, '当前聊天');
     }
 
-    if (!detailEntries.length) {
-      if (sidebarList) sidebarList.innerHTML = '<div class="stcj-modal-empty">当前聊天还没有收藏。</div>';
-      if (mainList) mainList.innerHTML = '<div class="stcj-modal-empty">点击悬浮条 📌 进入点选收藏，或使用聊天中的快速跳转。</div>';
+    return filterFavorites(modal, true);
+  }
+
+  async function showFavoriteDetail(modal, activeEntry, allowHydration = true) {
+    const renderSeq = ++state.favorites.favoritesRenderSeq;
+    const mainList = modal.querySelector('.stcj-modal-main-list');
+    const headRefs = getFavoritesMainHeadRefs(modal);
+    const previewMode = dependencies.normalizeFavoritePreviewMode(state.favorites.favoritesPreviewMode);
+    const id = activeEntry?.item.id || '';
+    state.favorites.favoritesModalActiveId = id;
+    setFavoritesSidebarActiveState(modal, id);
+    headRefs.note.hidden = true;
+    headRefs.note.textContent = '';
+    headRefs.actionButtons.forEach(button => {
+      button.dataset.favId = id;
+      if (button.dataset.action === 'favoriteJump') {
+        const status = activeEntry?.resolution.status;
+        button.title = status === 'changed' || status === 'pending' ? '分支未确认，仅跳转到原楼层' : '跳转到楼层';
+      }
+      button.disabled = !id || (button.dataset.action === 'favoriteJump' && activeEntry.resolution.status === 'missing');
+    });
+    if (!activeEntry) {
+      headRefs.title.textContent = '详情预览';
+      mainList.textContent = sidebarRows.length ? '没有符合条件的收藏，请调整搜索或状态。' : '点击悬浮条 📌 进入点选收藏。';
       return;
     }
-
-    if (mainList) mainList.classList.add('is-single-view');
-    if (!state.favorites.favoritesModalActiveId || !detailEntries.some((entry) => entry.item.id === state.favorites.favoritesModalActiveId)) {
-      state.favorites.favoritesModalActiveId = detailEntries[0].item.id;
-    }
-
-    const activeEntry = detailEntries.find((entry) => entry.item.id === state.favorites.favoritesModalActiveId) || detailEntries[0];
+    headRefs.title.textContent = `详情预览 · ${dependencies.getFavoritePreviewModeLabel(previewMode)}`;
+    mainList.classList.add('is-single-view');
+    setFavoriteDetailPreviewLoading(modal);
     const previewMessage = activeEntry?.resolution?.message;
     if (window.__TAURITAVERN__ && previewMessage?.tt_swipe_cold) {
+      // 搜索或筛选自动选中项时，不能逐键触发分支加载与重新定位。
+      if (!allowHydration) {
+        headRefs.title.textContent = `${dependencies.formatFloorLabel(activeEntry.resolution.mesId)} · 待加载`;
+        mainList.textContent = '点击索引中的收藏加载历史分支。跳转仅返回原楼层。';
+        return;
+      }
       const metadata = dependencies.getHostContext()?.chatMetadata;
       const isCurrentRender = () => renderSeq === state.favorites.favoritesRenderSeq
         && state.favorites.favoritesModalOpen && dependencies.getHostContext()?.chatMetadata === metadata;
@@ -428,7 +496,10 @@ export function createFeature({ state, dependencies }) {
         if (!isCurrentRender()) return;
         await hydrateMessageSwipes(previewMessage);
         if (!isCurrentRender()) return;
-        activeEntry.resolution = dependencies.ensureFavoriteResolved(activeEntry.item, dependencies.resolveFavoriteTarget(activeEntry.item));
+        activeEntry.resolution = dependencies.resolveFavoriteTarget(activeEntry.item);
+        renderFavoritesSidebarList(modal, sidebarRows.map(row => row.entry));
+        filterFavorites(modal);
+        if (!isCurrentRender()) return;
       } catch (error) {
         if (!isCurrentRender()) return;
         dependencies.log('收藏历史分支加载失败', error);
@@ -444,8 +515,6 @@ export function createFeature({ state, dependencies }) {
       const statusLabel = dependencies.getFavoriteStatusLabel(activeEntry.resolution.status, activeSnapshot);
       headRefs.title.textContent = `${activeFloor}${activeSwipe ? ` · ${activeSwipe}` : ''} · ${activeSendDate}${statusLabel ? ` · ${statusLabel}` : ''}`;
     }
-
-    renderFavoritesSidebarList(modal, detailEntries);
 
     if (mainList) {
       const previewEntries = await buildFavoritePreviewEntries(activeEntry ? [activeEntry] : [], previewMode);
@@ -473,10 +542,6 @@ export function createFeature({ state, dependencies }) {
         }
       }
 
-      headRefs.actionButtons?.forEach((button) => {
-        button.setAttribute('data-fav-id', item.id);
-      });
-
       refs.preview.classList.remove('is-loading');
       refs.preview.innerHTML = previewHtml;
       mainList.scrollTop = 0;
@@ -491,6 +556,7 @@ export function createFeature({ state, dependencies }) {
       state.favorites.favoritesSidebarDrawerOpen = false;
     }
     const modal = ensureFavoritesModalRoot();
+    resetFavoriteFilters(modal);
     syncFavoritesSidebarState(modal);
     renderFavoritesManager();
     modal?.classList.add('is-open');

@@ -6,7 +6,6 @@ export const requiredServices = [
   "applyFavoritePanelPosition",
   "getMessageElement",
   "closeFavoriteQuickMenu",
-  "ensureFavoriteResolved",
   "formatFloorLabel",
   "getFavoriteItemById",
   "getFavoritePanelElement",
@@ -62,7 +61,7 @@ export function createFeature({ state, dependencies }) {
 
   async function jumpToFavoriteItem(item, block = 'start') {
     if (!item) return false;
-    const resolution = dependencies.ensureFavoriteResolved(item, dependencies.resolveFavoriteTarget(item));
+    const resolution = dependencies.resolveFavoriteTarget(item);
     if (!resolution?.message || resolution.status === 'missing') {
       dependencies.toastWarn('未能在当前聊天中定位到该收藏对应的楼层。');
       return false;

@@ -1,4 +1,6 @@
-import { qrPicker } from './quick-replies.js';
+import { openActionSearch } from './action-search.js';
+import { isProviderButton, providerRef } from './provider-buttons.js';
+import { listQuickReplies } from './quick-replies.js';
 // Dialog-local UI state only. The toolbar service owns both real bars and preview markup.
 export function mountToolbarEditor(host, {
   pickIcon, removePicked, getBar, getToolbarCount, setToolbarCount, getButtonSettings, persistButtons, updateToolbar,
@@ -40,9 +42,8 @@ export function mountToolbarEditor(host, {
           <button type="button" class="stcj-bars-remove">从本条移除</button>
         </div>
         <div class="stcj-bars-caption"><b>添加按钮</b><span class="stcj-bars-insert-hint"></span></div>
-        <input type="search" class="text_pole stcj-button-search" placeholder="搜索按钮" aria-label="搜索可添加按钮">
+        <button type="button" class="stcj-search-launch">搜索全部动作…</button>
         <div class="stcj-bars-palette"></div>
-        <p class="stcj-settings-note stcj-palette-empty" role="status" hidden>没有匹配的按钮，试试其他关键词。</p>
       </div>
     </div>`;
 
@@ -68,17 +69,7 @@ export function mountToolbarEditor(host, {
     }, '选择悬浮条按钮图标');
   };
   const palette = find('.stcj-bars-palette');
-  const search = find('.stcj-button-search');
-  function filterButtons() {
-    const query = search.value.trim().toLowerCase();
-    let matches = 0;
-    for (const button of palette.children) {
-      button.hidden = !button.textContent.toLowerCase().includes(query);
-      if (!button.hidden) matches++;
-    }
-    find('.stcj-palette-empty').hidden = matches > 0;
-  }
-  search.addEventListener('input', filterButtons);
+  find('.stcj-search-launch').onclick = () => searchActions();
   const position = find('#stcj-toolbar-position');
   const earlier = find('[data-step="-1"]'), later = find('[data-step="1"]');
   const remove = find('.stcj-bars-remove');
@@ -169,7 +160,6 @@ export function mountToolbarEditor(host, {
     const wheel = palette.querySelector('[data-add-button="openRadial"]');
     if (wheel) wheel.after(qrTrigger, scriptTrigger);
     else palette.append(qrTrigger, scriptTrigger);
-    filterButtons();
 
     bar = createToolbarPreview(index);
     syncScale();
@@ -255,57 +245,36 @@ export function mountToolbarEditor(host, {
     if (!add || add.disabled) return;
     addButton(add.dataset.addButton);
   });
-  // Native popovers handle light dismissal, Escape and mutual exclusion outside the scrollport.
-  function dropdown(title, panel) {
-    panel.popover = 'auto';
-    panel.classList.add('stcj-add-menu');
-    panel.setAttribute('aria-label', title);
-    host.append(panel);
+  function shortcut(title, source) {
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.textContent = title + ' ▾';
-    trigger.popoverTargetElement = panel;
-    panel.addEventListener('toggle', event => {
-      if (event.newState !== 'open') return;
-      panel.querySelector('input[type=search]')?.focus({ preventScroll: true });
-      const rect = trigger.getBoundingClientRect();
-      panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
-      const above = innerHeight - rect.bottom < 275 && rect.top > innerHeight - rect.bottom;
-      panel.style.top = above ? 'auto' : rect.bottom + 4 + 'px';
-      panel.style.bottom = above ? innerHeight - rect.top + 4 + 'px' : 'auto';
-      panel.style.maxHeight = Math.max(80, (above ? rect.top : innerHeight - rect.bottom) - 12) + 'px';
-    });
+    trigger.onclick = () => searchActions(source);
     return trigger;
   }
-  function choose(id, panel) {
-    panel.hidePopover();
-    if (shown.some(b => b.id === id)) return select(id, true);
-    if (!buttons.some(b => b.id === id)) buttons.push({ id });
-    addButton(id);
-  }
-  const picker = qrPicker(host, action => choose('qr:' + action.id, picker), '', true);
-  const qrTrigger = dropdown('快捷回复 (QR)', picker);
-  const scripts = document.createElement('div');
-  scripts.innerHTML = '<input type="search" class="text_pole" placeholder="搜索脚本" aria-label="搜索脚本"><div class="stcj-script-options"></div>';
-  const scriptTrigger = dropdown('脚本', scripts);
-  const [query, list] = scripts.children;
-  function filterScripts() {
-    list.replaceChildren();
-    for (const { id } of buttons) {
-      if (!id.startsWith('script:') || !isButtonAvailable(id)) continue;
-      const name = getButtonLabel(id).replace(/^脚本 · /, '');
-      if (!name.toLowerCase().includes(query.value.trim().toLowerCase())) continue;
-      const option = document.createElement('button');
-      option.type = 'button'; option.textContent = name;
-      option.onclick = () => choose(id, scripts);
-      list.append(option);
+  const qrTrigger = shortcut('快捷回复 (QR)', 'qr');
+  const scriptTrigger = shortcut('脚本', 'script');
+
+  function searchActions(source) {
+    const enabled = new Set(shown.map(b => b.id));
+    const actions = new Map();
+    for (const { id, unavailable } of buttons) {
+      const ref = isProviderButton(id) ? providerRef(id) : { type: 'plugin', id };
+      const label = getButtonLabel(id);
+      actions.set(id, { ...ref, label, disabled: unavailable || !isButtonAvailable(id) });
     }
-    if (!list.childElementCount) list.textContent = '没有匹配的脚本';
+    for (const action of listQuickReplies()) actions.set('qr:' + action.id, action);
+    for (const [id, action] of actions) if (enabled.has(id)) action.selected = '已添加';
+    openActionSearch(host, {
+      title: '添加到悬浮条 ' + (index + 1), source, actions: [...actions.values()],
+      onPick(action) {
+        const id = action.type === 'plugin' ? action.id : action.type + ':' + action.id;
+        if (enabled.has(id)) return select(id, true);
+        if (!buttons.some(b => b.id === id)) buttons.push({ id });
+        addButton(id);
+      },
+    });
   }
-  scripts.addEventListener('toggle', e => {
-    if (e.newState === 'open') { query.value = ''; filterScripts(); }
-  });
-  query.oninput = filterScripts;
   function addButton(id) {
     const at = buttons.findIndex(b => b.id === id);
     if (at < 0) return;

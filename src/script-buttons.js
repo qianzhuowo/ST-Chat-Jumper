@@ -6,6 +6,10 @@ const EXAMPLE = {
   id: 'e19de81e-aedd-4a41-bfa6-fec04588200e', label: '将？！或者！？改为？',
   icon: 'fa-solid fa-question', script: '/stcj-replace-selection ？！ ！？ ？',
 };
+const TONE_DOWN = {
+  id: 'a8154d2b-7348-40f9-832a-31d3a1deab61', label: '防夸张',
+  icon: 'fa-solid fa-volume-low', script: '/stcj-tone-down',
+};
 const DEFAULT_ICON = 'fa-solid fa-terminal';
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const MAX_JSON = 2000000;
@@ -25,7 +29,7 @@ function fields(item) {
   return { label, language, icon: `fa-solid ${icon.trim().replace(/^fa-solid /, '')}`, script: item.script };
 }
 
-function readButtons() {
+function readButtons(trusted) {
   const settings = context()?.extensionSettings;
   if (!settings) return [];
   const library = settings[EXT_SETTINGS_KEY];
@@ -35,11 +39,17 @@ function readButtons() {
     if (typeof item?.id !== 'string' || !UUID.test(item.id) || seen.has(item.id)) continue;
     try {
       buttons.push({ id: item.id, ...fields(item) });
+      if (isTrusted(item)) trusted?.set(item.id, item.script);
       seen.add(item.id);
     } catch { /* A damaged entry must not prevent registration of other actions. */ }
   }
   if (!library?.scriptExampleInitialized && !seen.has(EXAMPLE.id)) buttons.push({ ...EXAMPLE });
+  if (!library?.toneDownInitialized && !seen.has(TONE_DOWN.id)) buttons.push({ ...TONE_DOWN });
   return buttons;
+}
+
+function isTrusted(entry) {
+  return entry?.language === 'javascript' && entry.trusted === true && entry.trustedCode === entry.script;
 }
 
 function confirmJavaScript(button) {
@@ -51,14 +61,18 @@ function confirmJavaScript(button) {
     code.setAttribute('aria-label', '待运行的 JavaScript');
     const footer = element('footer', '');
     const cancel = element('button', '', '取消');
-    const allow = element('button', '', '信任此按钮并运行');
+    const once = element('button', '', '仅运行一次');
+    const allow = element('button', '', '信任并运行');
     cancel.autofocus = true;
     cancel.onclick = () => dialog.close();
-    allow.onclick = () => dialog.close('allow');
-    footer.append(cancel, allow);
+    once.onclick = () => dialog.close('once');
+    allow.onclick = () => dialog.close('trust');
+    footer.append(cancel, once, allow);
+    dialog.setAttribute('aria-label', '确认运行 JavaScript');
     dialog.append(element('strong', '', '运行 JavaScript · ' + button.label),
-      element('div', '', '这段代码拥有酒馆页面权限，可读写聊天、修改设置或向外发送数据。请核对来源。信任后，编辑代码或重启酒馆也不会再询问。'), code, footer);
-    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'allow'); };
+      element('div', 'stcj-script-risk', '高风险 · 没有沙箱。代码可读写聊天、修改设置或向外发送数据。请核对来源和完整代码。'), code,
+      element('small', '', '仅运行一次不会保存信任。信任仅限当前设置中此按钮的这段代码，跨聊天、重启有效；修改代码或类型后需重新确认。'), footer);
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue); };
     document.body.append(dialog);
     dialog.showModal();
   });
@@ -78,25 +92,39 @@ async function run(id, options) {
     const current = () => context()?.extensionSettings?.[EXT_SETTINGS_KEY]?.scriptButtons?.find(b => b?.id === id);
     const entry = current();
     if (!entry) throw new Error('脚本已失效');
-    if (entry.trusted !== true) {
-      if (!await confirmJavaScript(button)) return;
+    if (entry.script !== button.script || entry.language !== 'javascript') throw new Error('脚本编号冲突');
+    if (!isTrusted(entry)) {
+      const choice = await confirmJavaScript(button);
+      if (choice !== 'once' && choice !== 'trust') return;
       if (entry !== current() || entry.script !== button.script || entry.language !== 'javascript') throw new Error('脚本已变化，请重新运行');
-      entry.trusted = true;
-      ctx.saveSettingsDebounced();
-      const badge = globalThis.document?.getElementById?.('stcj-trust-' + id);
-      if (badge) showTrust(badge, true);
+      if (choice === 'trust') {
+        entry.trusted = true;
+        entry.trustedCode = button.script;
+        ctx.saveSettingsDebounced();
+        const badge = globalThis.document?.getElementById?.('stcj-trust-' + id);
+        if (badge) showTrust(badge, true);
+      }
     }
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     return new AsyncFunction('ctx', '"use strict";\n' + button.script)(context());
   }
   if (typeof ctx?.executeSlashCommandsWithOptions !== 'function') throw new Error('宿主不支持执行 STscript');
   const script = button.script.trim();
+  if (script === TONE_DOWN.script) {
+    // Match once: a shortened run must not become a full stop in the same pass.
+    return options.replaceSelection(options.selectionInfo, /……！|——！|？！|！？|！+/g, token => {
+      if (token.includes('？')) return '？';
+      if (token.startsWith('！')) return token.length === 1 ? '。' : '！';
+      return token.slice(0, -1);
+    });
+  }
   if (script.startsWith('/stcj-replace-selection')) return runSelectionCommand(ctx, script, options);
   return ctx.executeSlashCommandsWithOptions(button.script, { handleParserErrors: false });
 }
 
 export function listScriptButtons() {
   return readButtons().map(({ id, label, icon, script, language }) => ({
+    useReadingFloor: language !== 'javascript' && script.trim() === TONE_DOWN.script,
     requiresSelection: language !== 'javascript' && script.trimStart().startsWith('/stcj-replace-selection'),
     type: 'script', id, label, icon, execute: async options => run(id, options),
   }));
@@ -169,8 +197,11 @@ export function mountScriptButtons(container, register) {
     if (asJson(buttons).length > MAX_JSON) throw new Error('按钮库超过 200 万字符上限');
     const settings = ctx.extensionSettings[EXT_SETTINGS_KEY] ??= {};
     // Only local edits retain trust. fields() strips it from imports and exports.
-    const trusted = trustedIds();
-    settings.scriptButtons = buttons.map(item => trusted.has(item.id) ? { ...item, trusted: true } : item);
+    const trusted = new Map();
+    readButtons(trusted);
+    settings.scriptButtons = buttons.map(item => item.language === 'javascript' && trusted.get(item.id) === item.script
+      ? { ...item, trusted: true, trustedCode: item.script } : item);
+    settings.toneDownInitialized = true;
     settings.scriptExampleInitialized = true; // Persist removal as well as edits.
     ctx.saveSettingsDebounced();
     showList();
@@ -185,18 +216,13 @@ export function mountScriptButtons(container, register) {
     return node;
   }
 
-  function trustedIds() {
-    const entries = context()?.extensionSettings?.[EXT_SETTINGS_KEY]?.scriptButtons;
-    return new Set(Array.isArray(entries) ? entries.filter(b => b?.trusted === true).map(b => b.id) : []);
-  }
-
   function showList() {
-    const trusted = trustedIds();
+    const trusted = new Map();
+    const buttons = readButtons(trusted);
     body.replaceChildren();
     const controls = tools();
     button(controls, '新增脚本', () => edit()).classList.add('stcj-primary');
     button(controls, '导入 JSON', () => transfer(false));
-    const buttons = readButtons();
     button(controls, '导出 JSON', () => transfer(true)).disabled = !buttons.length;
     const list = element('div', 'stcj-script-list');
     body.append(list);
@@ -206,7 +232,7 @@ export function mountScriptButtons(container, register) {
       const badge = element('span', 'stcj-status-pill', 'STscript');
       if (item.language === 'javascript') {
         badge.id = 'stcj-trust-' + item.id;
-        showTrust(badge, trusted.has(item.id));
+        showTrust(badge, trusted.get(item.id) === item.script);
       }
       title.append(element('span', 'stcj-script-label', item.label), badge);
       title.classList.add('stcj-script-name');
@@ -285,6 +311,71 @@ export function mountScriptButtons(container, register) {
     label.focus();
   }
 
+  function showImportDiff(items) {
+    status.textContent = '';
+    const current = readButtons();
+    const list = element('div', 'stcj-script-diff');
+    const summary = element('strong', '');
+    summary.setAttribute('role', 'status');
+    body.replaceChildren(summary, element('p', 'stcj-settings-note',
+      '仅追加勾选项，不覆盖现有按钮。与本地或前面已选项重复的 ID、缺失或无效的 ID 将重新分配。异常项不可选。导入不运行脚本，也不继承信任。'), list);
+    const rows = items.map((item, index) => {
+      const row = element('div', 'stcj-script-diff-row');
+      const label = element('label', '');
+      const check = element('input', '');
+      check.type = 'checkbox';
+      const name = typeof item?.label === 'string' && item.label.trim() || '未命名';
+      const type = item?.language ?? 'stscript';
+      const language = type === 'javascript' ? 'JavaScript' : type === 'stscript' ? 'STscript' : '未知类型';
+      const badge = element('span', 'stcj-status-pill');
+      label.append(check, element('bdi', '', `${index + 1}. ${name}`), element('small', '', language));
+      row.append(label, badge);
+      list.append(row);
+      let data;
+      try {
+        data = fields(item);
+        if (typeof item.id === 'string' && UUID.test(item.id)) data.id = item.id;
+        check.checked = true;
+        check.onchange = refresh;
+      } catch (error) {
+        check.disabled = true;
+        badge.dataset.state = 'unavailable';
+        badge.textContent = '异常 · ' + error.message;
+      }
+      const details = element('details', '');
+      details.append(element('summary', '', '查看代码与 ID'),
+        element('code', '', 'ID: ' + (typeof item?.id === 'string' ? item.id : '未提供')),
+        element('pre', '', typeof item?.script === 'string' ? item.script : '无有效代码'));
+      row.append(details);
+      return { check, badge, data };
+    });
+    const controls = tools();
+    button(controls, '取消', showList);
+    const confirm = button(controls, '确认导入', () => {
+      const buttons = readButtons();
+      if (asJson(buttons) !== asJson(current)) throw new Error('按钮库已变化，请取消并重新预览');
+      const selected = rows.filter(row => row.data && row.check.checked).map(row => row.data);
+      if (selected.length) save(appendButtons(buttons, selected));
+    });
+    function refresh() {
+      const ids = new Set(current.map(item => item.id));
+      let count = 0, invalid = 0;
+      for (const { data, check, badge } of rows) {
+        if (!data) { invalid++; continue; }
+        const duplicate = ids.has(data.id);
+        badge.dataset.state = !data.id || duplicate ? 'pending' : 'available';
+        badge.textContent = !data.id ? '新增 · 分配 ID' : duplicate ? '重复 ID · 另存' : '新增';
+        if (check.checked) {
+          count++;
+          if (data.id) ids.add(data.id);
+        }
+      }
+      summary.textContent = `导入预览 · 已选 ${count}/${rows.length} · 异常 ${invalid}`;
+      confirm.disabled = !count;
+    }
+    refresh();
+  }
+
   function transfer(exporting, entries = readButtons()) {
     body.replaceChildren();
     const text = field(exporting ? '按钮 JSON（可复制）' : '粘贴按钮 JSON 或选择文件', '', true);
@@ -328,22 +419,8 @@ export function mountScriptButtons(container, register) {
       const data = JSON.parse(text.value);
       const items = Array.isArray(data) ? data : data?.version === 1 && data.buttons;
       if (!Array.isArray(items) || !items.length) throw new Error('未找到有效的按钮列表');
-      const incoming = items.map((item, index) => {
-        try {
-          const data = fields(item);
-          if (typeof item.id === 'string' && UUID.test(item.id)) data.id = item.id;
-          return data;
-        }
-        catch (error) { throw new Error(`第 ${index + 1} 项：${error.message}`); }
-      });
-      status.textContent = '';
-      body.replaceChildren(element('p', 'stcj-settings-note',
-        `将追加 ${incoming.length} 个按钮，重复编号将重新分配。请核对全部脚本，确认导入不会运行脚本。`));
-      const review = field('导入预览', JSON.stringify(incoming, null, 2), true);
-      review.readOnly = true;
-      const confirm = tools();
-      button(confirm, '确认导入', () => save(appendButtons(readButtons(), incoming)));
-      button(confirm, '取消', showList);
+      if (items.length > 2000) throw new Error('单次最多预览 2000 项，请分批导入');
+      showImportDiff(items);
     }
   }
 

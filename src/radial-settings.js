@@ -7,7 +7,8 @@ import { toolbarTarget, ACTION_TYPES, actionTypeOf, actionTypeLabel } from './ac
 import { getUserIcons, iconLabel, normalizeUserIcon } from './icon-library.js';
 import { iconUsage, migrateInlinePaths, newIconId, stripIconFromLibrary } from './icon-store.js';
 import { SCHEME_LIMIT, newSchemeId, readSchemeImport, mergeSchemeLibrary, schemeExport } from './scheme-store.js';
-import { qrLabel, qrPicker } from './quick-replies.js';
+import { openActionSearch } from './action-search.js';
+import { qrLabel, resolveQr } from './quick-replies.js';
 import { openIconPicker } from './icon-picker.js';
 
 export const requiredServices = ['getButtonSettings', 'saveButtonSettings', 'refreshButtonLayout', 'getRadialConfig', 'saveRadialConfig', 'listShortcutActions', 'isShortcutActionAvailable', 'cancelRadial', 'createRadialView', 'loadFavoritesPreviewMode', 'saveFavoritesPreviewMode', 'loadIconLibrary', 'saveIconLibrary', 'onIconLibraryChange', 'iconLibraryStatus', 'loadSchemeLibrary', 'saveSchemeLibrary', 'getSchemeLibrary', 'onSchemeLibraryChange', 'schemeLibraryStatus'];
@@ -461,7 +462,6 @@ export function createFeature({ dependencies }) {
     let editor;
     // Actions whose host extension is missing are not offered (a saved cell keeps its reference).
     // Read per render: host extensions may finish loading after this dialog is mounted.
-    const availableActions = () => dependencies.listShortcutActions().filter(action => action.type !== 'plugin' || dependencies.isShortcutActionAvailable(action));
     function renderCenterInspector() {
       const box = card(editor); box.dataset.centerInspector = 'true';
       const head = element('div', 'stcj-inspector-head'); box.append(head);
@@ -519,46 +519,51 @@ export function createFeature({ dependencies }) {
       field(inspector, '在轮盘上显示图标', { type: 'checkbox', value: item.showIcon !== false, aria: '在轮盘上显示图标', onChange: v => mutateSelected(v ? '显示动作图标' : '隐藏动作图标', selected => { selected.showIcon = v; }) });
       iconRow(inspector, item, '跟随动作（默认）', iconId => mutateSelected(iconId ? '修改动作图标' : '恢复默认图标', selected => { delete selected.iconPath; if (iconId) selected.iconId = iconId; else delete selected.iconId; }));
       {
-        const actions = availableActions();
+        const actions = dependencies.listShortcutActions();
         const type = item.submenu && !item.action ? 'empty' : actionTypeOf(item);
         const typeChoices = Object.entries(ACTION_TYPES).map(([id, t]) => [id, t.label]);
         if (!typeChoices.some(c => c[0] === type)) typeChoices.push([type, `${type}（未支持，保留）`]);
-        const chooseQr = action => mutateSelected('绑定快捷回复', selected => {
-          const custom = selected.action?.type === 'qr' && selected.qrCustomLabel;
-          selected.action = { type: 'qr', id: action.id };
-          selected.qrCustomLabel = !!custom;
-          if (!custom) selected.label = action.title;
-          selected.showLabel = true;
-        });
-        const typeField = field(inspector, '动作类型', { value: type, choices: typeChoices, onChange: v => {
-          if (v === 'qr') {
-            typeField.value = type;
-            const picker = qrPicker(inspector, chooseQr);
-            typeField.closest('.stcj-setting-row')?.after(picker);
-            picker.open = true;
-            picker.addEventListener('toggle', () => { if (!picker.open) picker.remove(); });
-            return;
-          }
-          mutateSelected('修改动作类型', selected => {
-            delete selected.qrCustomLabel;
-            const first = actions.find(a => a.type === v);
-            if (v !== 'empty' && !first) throw new Error('该动作类型暂无可用动作；未修改配置');
-            const previous = actions.find(a => a.type === selected.action?.type && a.id === selected.action?.id);
-            delete selected.action;
-            if (first) { selected.action = { type: first.type, id: first.id }; if (!selected.label || selected.label === '未设置' || selected.label === previous?.label) selected.label = first.label; selected.showLabel = true; }
-            else if (!selected.submenu) selected.showLabel = false;
+        // A hidden QR can still be bound even though it is not in the picker.
+        const previous = actions.find(a => a.type === type && a.id === item.action?.id)
+          ?? (type === 'qr' ? resolveQr(item.action.id) : null);
+        const unavailable = a => a.type === 'plugin' && !dependencies.isShortcutActionAvailable(a);
+        function bind(action) {
+          mutateSelected('修改执行动作', selected => {
+            if (action.type === 'qr') {
+              const custom = selected.action?.type === 'qr' && selected.qrCustomLabel;
+              selected.qrCustomLabel = !!custom;
+              if (!custom) selected.label = action.title;
+            } else {
+              if (!selected.label || selected.label === '未设置' || selected.label === previous?.label ||
+                  (selected.action?.type === 'qr' && !selected.qrCustomLabel)) selected.label = action.label;
+              delete selected.qrCustomLabel;
+            }
+            selected.action = { type: action.type, id: action.id };
+            if (type !== action.type || action.type === 'qr') selected.showLabel = true;
           });
+        }
+        function search(source) {
+          const choices = actions.map(a => ({ ...a, disabled: unavailable(a), selected: a === previous ? '已绑定' : '' }));
+          if (!previous && item.action) choices.unshift({ ...item.action, label: item.label, disabled: true });
+          openActionSearch(inspector, { title: '选择轮盘动作', source, actions: choices, onPick: a => {
+            if (!previous || a.type !== previous.type || a.id !== previous.id) bind(a);
+          } });
+        }
+        const typeField = field(inspector, '动作类型', { value: type, choices: typeChoices, onChange: v => {
+          typeField.value = type;
+          if (v === 'empty') return mutateSelected('移除绑定', selected => {
+            delete selected.action;
+            delete selected.qrCustomLabel;
+            if (!selected.submenu) selected.showLabel = false;
+          });
+          const options = actions.filter(a => a.type === v && !unavailable(a));
+          if (options.length === 1 && v !== 'qr') return bind(options[0]);
+          search(v);
         } });
-        if (item.action?.type === 'qr') qrPicker(inspector, chooseQr, item.action.id);
-        else if (item.action) {
-          const choices = actions.filter(a => a.type === item.action.type).map(a => [`${a.type}:${a.id}`, a.label]), selected = `${item.action.type}:${item.action.id}`;
-          if (!choices.some(c => c[0] === selected)) choices.push([selected, '未注册动作（保留）']);
-          field(inspector, '执行动作', { value: selected, choices, onChange: v => mutateSelected('修改执行动作', selected => {
-            const [type, ...id] = v.split(':'); const previous = actions.find(a => a.type === selected.action?.type && a.id === selected.action?.id);
-            selected.action = { type, id: id.join(':') };
-            const next = actions.find(a => a.type === type && a.id === selected.action.id);
-            if (next && (!selected.label || selected.label === '未设置' || selected.label === previous?.label)) selected.label = next.label;
-          }) });
+        const caption = previous ? (unavailable(previous) ? '不可用 · ' : '') + previous.label
+          : item.action ? '已失效 · ' + item.label : '搜索全部动作…';
+        button(inspector, caption, () => search(''), 'stcj-search-launch');
+        if (item.action) {
           const target = toolbarTarget(item.action);
           if (target !== undefined) field(inspector, '作用对象', {
             value: target,
@@ -789,7 +794,13 @@ export function createFeature({ dependencies }) {
       if (visible('actions') || visible('appearance') || visible('schemes') || visible('toolbar')) loadLibraries();
     }
     detachObserver = () => { mounted = false; pausePreviews(); offIcons?.(); offSchemes(); };
-    return { activate, pickIcon };
+    function refreshActions() {
+      // QR set renames also update persisted references while the dialog is open.
+      config.menus = dependencies.getRadialConfig().menus;
+      renderEditor();
+      if (visible('actions') || visible('appearance')) renderPreviews();
+    }
+    return { activate, pickIcon, refreshActions };
   }
   return { mountRadialSettings, destroyRadialSettings };
 }

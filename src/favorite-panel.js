@@ -6,7 +6,6 @@ export const requiredServices = [
   "clamp",
   "deleteFavoriteByIdWithConfirm",
   "editFavoriteNoteById",
-  "ensureFavoriteResolved",
   "escapeHtml",
   "formatFloorLabel",
   "getFavoriteItemById",
@@ -466,7 +465,7 @@ export function createFeature({ state, dependencies }) {
 
     const recentItems = dependencies.getRecentFavoriteItems();
     recentItems.forEach((favItem) => {
-      const resolution = dependencies.ensureFavoriteResolved(favItem, dependencies.resolveFavoriteTarget(favItem));
+      const resolution = dependencies.resolveFavoriteTarget(favItem);
       const snapshot = dependencies.getFavoriteResolvedSnapshot(favItem, resolution);
       const row = document.createElement('div');
       row.className = 'stcj-fav-item';

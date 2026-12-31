@@ -157,7 +157,7 @@ export function createFeature({ state, dependencies }) {
       if (!ranges) throw new Error('标点与原文不一致或上下文重复，未修改。请检查显示正则或在编辑器中修改。');
       let result = '', cursor = 0;
       for (const range of ranges) {
-        result += raw.slice(cursor, range.start) + replacement;
+        result += raw.slice(cursor, range.start) + replacement(raw.slice(range.start, range.end));
         cursor = range.end;
       }
       return result + raw.slice(cursor);

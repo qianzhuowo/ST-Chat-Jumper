@@ -22,7 +22,8 @@ function register(ctx) {
         throw new Error('仅允许以空格分隔的标点组合，最后一项为替换结果');
       }
       const replacement = parts.pop();
-      await apply(parts, replacement);
+      const literals = parts.map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      await apply(new RegExp(literals.join('|'), 'g'), () => replacement);
       return '';
     },
   }));

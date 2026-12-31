@@ -30,6 +30,7 @@ index.js → application.js → 功能工厂
 | `host.js` | 宿主上下文/事件名兼容、弹窗、聊天滚动容器、swipe/editor/chat-jump API、宿主样式恢复 |
 | `navigation.js` | 视口锚点、楼层跳转、即时滚动、可见楼层观察器、快速翻页；`watchCurrentFloor` 是所有“当前楼层”实时展示的唯一订阅源 |
 | `outline.js` | 楼层大纲面板、筛选、分页（只构建当前页的行）、跳转与气泡组原地预览（复用收藏预览的格式化/净化管线）、面板拖动/缩放与日间/夜间主题 |
+| `action-search.js` | 轮盘、悬浮条共用动作选择器；过滤候选快照，只回传选择，不执行业务动作 |
 | `toolbar-editor.js` | 悬浮条实样编辑器，管理当前所选条和按钮，复用 toolbar 的布局，不绑定真实动作 |
 | `toolbar-entry.js` | 快捷隐藏/显示悬浮条的便捷入口：按设置插入发送栏左/右侧或 Quick Reply 按钮栏，宿主重绘后重新插入；执行与设置按钮相同的 `toggleToolbarVisibility` |
 | `swipe-previewer.js` | Swipe Previewer 扩展联动：检测其消息按钮是否存在，按“选中楼层 → 当前楼层”的同一规则点击对应楼层的原生按钮 |
@@ -112,7 +113,7 @@ node --test tests/compatibility.test.cjs tests/instant-navigation.test.cjs tests
 
 动作目录条目可声明 `live: 'floor'`：悬浮条按钮与轮盘格子都以实时楼层徽章代替图标。悬浮条通过 `watchCurrentFloor` 订阅（仅在按钮启用时），轮盘在打开时读取一次 `getCurrentFloor()` 并以 `liveValues` 传给 `createRadialView`；设置预览未传值时显示示例数字。
 
-动作 provider 仅经 `registerShortcutAction` 注册，轮盘调用分发服务，不依赖可见悬浮条按钮。目录条目可声明 `requires`（如 `swipePreview` 需要 Swipe Previewer）：`isShortcutActionAvailable` 是唯一可用性判定，轮盘动作选择器与悬浮条按钮设置只在扩展可用时提供该动作。[完整契约与参数说明](radial-menu.md)。
+动作 provider 仅经 `registerShortcutAction` 注册，轮盘调用分发服务，不依赖可见悬浮条按钮。目录条目可声明 `requires`（如 `swipePreview` 需要 Swipe Previewer）：`isShortcutActionAvailable` 是唯一可用性判定，轮盘动作选择器与悬浮条按钮设置将不可用的动作标为禁用，保留已有绑定。来源变化时统一通过 `refreshActionProviders` 刷新悬浮条和打开的编辑器，关闭过期候选列表。[完整契约与参数说明](radial-menu.md)。
 
 
 ### v2 可视化设置与渲染边界

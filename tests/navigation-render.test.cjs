@@ -41,7 +41,7 @@ function scene(t) {
     renderHtmlInIframe: (_, row) => calls.push(Number(row.getAttribute('mesid'))) },
     document: { querySelector: selector => selector === '#chat' ? { getBoundingClientRect: box } : null },
     getMessageElement: id => rows[id], getReadingMessage: () => rows[3],
-    resolveFavoriteTarget: id => ({ mesId: id, message: ctx.chat[id] }), ensureFavoriteResolved: (_, r) => r,
+    resolveFavoriteTarget: id => ({ mesId: id, message: ctx.chat[id] }),
     jumpToMessage: async () => true });
   return { api, settings, xb, ctx, calls, rows };
 }

@@ -52,7 +52,12 @@ export function createFeature({ state, dependencies }) {
   }
 
   const PANEL_ID = 'stcj-settings-panel';
-  let activePage = 'triggers', showPage, stopPicking;
+  let activePage = 'triggers', showPage, stopPicking, refreshEditors;
+
+  function refreshActionProviders() {
+    dependencies.refreshButtonLayout();
+    refreshEditors?.();
+  }
 
   function mountSettingsPanel() {
     // 防重复
@@ -96,11 +101,11 @@ export function createFeature({ state, dependencies }) {
       <dialog id="stcj-settings-window" data-stcj-settings data-sidebar-collapsed="false" class="stcj-settings-window" aria-labelledby="stcj-settings-title">
         <div class="stcj-settings-window-header">
           <div class="stcj-settings-brand">
-            <button type="button" id="stcj-sidebar-toggle" class="stcj-sidebar-toggle" aria-expanded="true" aria-controls="stcj-settings-sidebar" aria-label="收起侧边导航" title="收起/展开侧边导航 (窄屏自动转为顶部标签)">☰</button>
+            <button type="button" id="stcj-sidebar-toggle" class="stcj-sidebar-toggle" aria-expanded="true" aria-controls="stcj-settings-sidebar" aria-label="收起侧边导航" title="收起/展开侧边导航 (窄屏切换为图标栏)">☰</button>
             <span class="stcj-brand-glyph" aria-hidden="true">◉</span>
             <div>
               <h2 id="stcj-settings-title">Chat Jumper</h2>
-              <small>快捷轮盘与楼层导航控制台</small>
+              <small id="stcj-section-name"></small>
             </div>
           </div>
           <div class="stcj-settings-header-tools">
@@ -110,11 +115,14 @@ export function createFeature({ state, dependencies }) {
         <div class="stcj-settings-workspace">
           <aside id="stcj-settings-sidebar" class="stcj-settings-sidebar">
             <nav class="stcj-settings-nav" role="tablist" aria-label="设置分区">
+              <span aria-hidden="true" class="stcj-nav-group">操作设置</span>
               <button type="button" role="tab" data-settings-page="triggers" aria-label="触发与安全" title="触发与安全"><span aria-hidden="true">◎</span><b>触发与安全</b></button>
-              <button type="button" role="tab" data-settings-page="appearance" aria-label="外观与形态" title="外观与形态"><span aria-hidden="true">◌</span><b>外观与形态</b></button>
               <button type="button" role="tab" data-settings-page="actions" aria-label="扇区与动作" title="扇区与动作"><span aria-hidden="true">▤</span><b>扇区与动作</b></button>
               <button type="button" role="tab" data-settings-page="toolbar" aria-label="悬浮条与导航" title="悬浮条与导航"><span aria-hidden="true">↕</span><b>悬浮条与导航</b></button>
+              <span aria-hidden="true" class="stcj-nav-group">个性化</span>
+              <button type="button" role="tab" data-settings-page="appearance" aria-label="外观与形态" title="外观与形态"><span aria-hidden="true">◌</span><b>外观与形态</b></button>
               <button type="button" role="tab" data-settings-page="schemes" aria-label="方案与备份" title="方案与备份"><span aria-hidden="true">▦</span><b>方案与备份</b></button>
+              <span aria-hidden="true" class="stcj-nav-group">帮助</span>
               <button type="button" role="tab" data-settings-page="about" aria-label="关于与致谢" title="关于与致谢"><span aria-hidden="true">ⓘ</span><b>关于与致谢</b></button>
             </nav>
             <div class="stcj-sidebar-footer">
@@ -159,7 +167,7 @@ export function createFeature({ state, dependencies }) {
       sidebarToggle.setAttribute('aria-label', nextCollapsed ? '展开侧边导航' : '收起侧边导航');
     });
     dialog.addEventListener('click', e => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeSettingsWindow(); } });
-    const { activate: showRadialPage, pickIcon } = dependencies.mountRadialSettings(dialog.querySelector('#stcj-radial-settings-mount'));
+    const { activate: showRadialPage, pickIcon, refreshActions } = dependencies.mountRadialSettings(dialog.querySelector('#stcj-radial-settings-mount'));
     dialog.addEventListener('close', () => {
       if (dialog.open || dialog.dataset.picking) return;
       showRadialPage(null);
@@ -169,8 +177,21 @@ export function createFeature({ state, dependencies }) {
     const pages = [...dialog.querySelectorAll('[data-stcj-page]')];
     const toolbar = dialog.querySelector('#stcj-page-toolbar');
     let editor;
+    refreshEditors = () => {
+      if (!dialog.open) return;
+      // A provider change invalidates the candidate snapshot, not the binding.
+      const picker = dialog.querySelector('.stcj-action-search[open]');
+      picker?.close();
+      if (activePage === 'toolbar') editor?.refresh();
+      refreshActions();
+      if (picker) {
+        dialog.querySelector('#stcj-settings-save-state').textContent = '动作列表已更新，请重新选择。';
+        dialog.querySelector('[data-stcj-page]:not([hidden]) .stcj-search-launch')?.focus({ preventScroll: true });
+      }
+    };
     function selectPage(id) {
       activePage = id;
+      dialog.querySelector('#stcj-section-name').textContent = tabs.find(tab => tab.dataset.settingsPage === id).getAttribute('aria-label');
       tabs.forEach(tab => { const selected = tab.dataset.settingsPage === id; tab.classList.toggle('is-active', selected); tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1; });
       pages.forEach(page => { page.hidden = page.dataset.stcjPage !== id; });
       showRadialPage(id);
@@ -264,7 +285,7 @@ export function createFeature({ state, dependencies }) {
       settings.renderOnNavigation = autoRender.checked;
       ctx.saveSettingsDebounced();
     };
-    const discovery = mountButtonDiscovery(page, dependencies.getHostContext, dependencies.getReadingMessage, refreshProviders);
+    const discovery = mountButtonDiscovery(page, dependencies.getHostContext, dependencies.getReadingMessage, refreshActionProviders);
     stopPicking = discovery.stopPicking;
     const providers = new Map();
     const editor = mountToolbarEditor(page.querySelector('.stcj-bar-editor'), {
@@ -283,11 +304,14 @@ export function createFeature({ state, dependencies }) {
           providers.set(id, action.type === 'qr' ? action.label : (action.type === 'script' ? '脚本 · ' : '扩展 · ') + action.label);
           if (action.type !== 'qr' && !saved.has(id)) buttons.push({ id, enabled: false, order: buttons.length });
         }
-        const choices = buttons.filter(b => !b.id.startsWith('external:dom:') || providers.has(b.id));
-        for (const { id } of choices) {
-          if (isProviderButton(id) && !providers.has(id)) providers.set(id, (id.startsWith('qr:') && resolveQr(id.slice(3))?.label) || '已失效：' + id);
+        for (const button of buttons) {
+          const { id } = button;
+          if (!isProviderButton(id) || providers.has(id)) continue;
+          const qr = id.startsWith('qr:') && resolveQr(id.slice(3));
+          button.unavailable = !qr;
+          providers.set(id, qr?.label || '已失效：' + id);
         }
-        return choices;
+        return buttons;
       },
       getRootScalePercent: dependencies.getRootScalePercent,
       createToolbarPreview: dependencies.createToolbarPreview,
@@ -363,11 +387,7 @@ export function createFeature({ state, dependencies }) {
       showMode(mode);
     }));
 
-    function refreshProviders() {
-      dependencies.refreshButtonLayout();
-      editor.refresh();
-    }
-    mountScriptButtons(page, refreshProviders);
+    mountScriptButtons(page, refreshActionProviders);
     return editor;
   }
 
@@ -385,5 +405,5 @@ export function createFeature({ state, dependencies }) {
     document.getElementById('stcj-settings-window')?.close();
   }
 
-  return { openSettingsWindow, closeSettingsWindow, isButtonAvailable, getButtonLabel, mountSettingsPanel };
+  return { refreshActionProviders, openSettingsWindow, closeSettingsWindow, isButtonAvailable, getButtonLabel, mountSettingsPanel };
 }

@@ -18,7 +18,6 @@ function harness() {
         clamp: (n, min, max) => Math.max(min, Math.min(n, max)),
         captureWindowScroll: () => ({}), restoreWindowScrollStable() {},
         resolveFavoriteTarget: () => ({ mesId: 20, message: {}, status: 'exact' }),
-        ensureFavoriteResolved: (_, resolution) => resolution,
         showFloorRange: async range => { calls.ranges.push(range); return true; },
         executeChatJump: async id => { calls.loads.push(id); },
         waitForDom: async () => target,

@@ -6,7 +6,7 @@ test.before(() => ready);
 
 function fixture(raw, displayText, selectedText, start = displayText.lastIndexOf(selectedText)) {
   const message = { mes: raw, swipes: ['其他？！', raw], swipe_id: 1 };
-  const mesEl = { isConnected: true }, container = { textContent: displayText };
+  const mesEl = { isConnected: true, getAttribute: () => '0' }, container = { textContent: displayText };
   const selection = {
     mesEl, mesId: 0, selectionCtx: { displayText, selectedText, start, end: start + selectedText.length },
     source: { chatId: 'a', message, text: raw, swipe: 1, container },
@@ -30,12 +30,39 @@ function fixture(raw, displayText, selectedText, start = displayText.lastIndexOf
   globalThis.SillyTavern = { getContext: () => ctx };
   const api = createHarness({
     window: { SillyTavern }, document: { querySelector: () => null },
-    getMessageElement: () => mesEl, getMessageTextContainer: () => container, toastInfo() {},
+    getReadingMessage: () => mesEl, getMessageElement: () => mesEl, getMessageTextContainer: () => container, toastInfo() {},
   });
   const ref = api.listShortcutActions().find(a => a.label === '将？！或者！？改为？');
   assert.equal(ref.type, 'script');
-  return { ctx, ref, message, calls, run: () => api.executeShortcutAction(ref, selection), empty: () => api.executeShortcutAction(ref) };
+  const tone = (target = selection) => api.executeShortcutAction(api.listShortcutActions().find(a => a.label === '防夸张'), target);
+  return { ctx, ref, message, calls, tone, run: () => api.executeShortcutAction(ref, selection), empty: () => api.executeShortcutAction(ref) };
 }
+
+test('防夸张 processes the reading floor once even with legacy settings and a held row', async () => {
+  const text = '呀！！！！是？！啥！？好！唉……！等——！!!';
+  const f = fixture(text, text, '好！');
+  f.ctx.extensionSettings['ST-Chat-Jumper'] = { scriptExampleInitialized: true, scriptButtons: [] };
+  f.ctx.chat.push({ mes: '其他！' });
+  assert.equal(await f.tone({ mesId: 1, selectionCtx: null }), true);
+  assert.deepEqual(f.message.swipes, ['其他？！', '呀！是？啥？好。唉……等——!!']);
+  assert.equal(f.ctx.chat[1].mes, '其他！');
+  assert.deepEqual(f.calls, [['edited', 0], 0, ['updated', 0], 'saved']);
+});
+
+test('防夸张 without a selection changes visible body only', async () => {
+  const f = fixture('<span title="！">好！</span>', '好！', '好');
+  assert.equal(await f.tone(null), true);
+  assert.equal(f.message.mes, '<span title="！">好。</span>');
+});
+
+test('防夸张 respects selection boundaries and refuses stale selections', async () => {
+  const f = fixture('？！**好！！**呀！', '？！好！！呀！', '！好！！');
+  assert.equal(await f.tone(), true);
+  assert.equal(f.message.mes, '？。**好！**呀！');
+  assert.equal(await f.tone(), false);
+  assert.equal(f.message.mes, '？。**好！**呀！');
+  assert.equal(await f.tone(null), false); // displayed text no longer matches the source
+});
 
 test('only changes the selected repeated occurrence; mixed punctuation, Markdown and other swipes survive', async () => {
   const phrase = '真的吗？！好！？！？!?！', visible = `！${phrase}中${phrase}？`;
