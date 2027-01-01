@@ -31,7 +31,7 @@ export const requiredServices = [
   "getToolbarTheme",
   "getSelectionInfo", "handleAction", "executeShortcutAction", "listShortcutActions",
   "installCleanup",
-  "installRadialGestures",
+  "installRadialGestures", "refreshSelectionActions",
   "isButtonAvailable",
   "loadFavoritesPreviewMode",
   "loadHiddenBars",
@@ -516,8 +516,8 @@ export function createFeature({ state, dependencies }) {
       const action = btn.getAttribute('data-action');
       if (!action) return;
 
-      if (floorActions.has(action) && action !== 'togglePin') await dependencies.executeShortcutAction({ type: 'plugin', id: action }, selection);
-      else if (isProviderButton(action)) await dependencies.executeShortcutAction(providerRef(action), selection);
+      if (floorActions.has(action) && action !== 'togglePin') await dependencies.executeShortcutAction({ type: 'plugin', id: action }, selection, btn);
+      else if (isProviderButton(action)) await dependencies.executeShortcutAction(providerRef(action), selection, btn);
       else await dependencies.handleAction(action, { index });
     });
   }
@@ -590,6 +590,7 @@ export function createFeature({ state, dependencies }) {
 
     dependencies.mountSettingsPanel();
     dependencies.installRadialGestures();
+    dependencies.refreshSelectionActions();
     dependencies.log('UI 已注入');
   }
 

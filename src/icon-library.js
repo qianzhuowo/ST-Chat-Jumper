@@ -45,7 +45,7 @@ export const ICON_PATHS = Object.freeze({
 // Toolbar icons offered in the picker (parameterised `num` is excluded).
 const TOOLBAR_ICON_LABELS = Object.freeze({
   chevronUp: '上箭头', chevronDown: '下箭头', chevronLeft: '左箭头', chevronRight: '右箭头', fastBackward: '快退', fastForward: '快进',
-  head: '头部', tail: '尾部', pin: '定位', folder: '收藏夹', pencil: '铅笔', trash: '删除', range: '区间', restore: '恢复',
+  head: '头部', tail: '尾部', copy: '复制', replace: '替换', pin: '定位', folder: '收藏夹', pencil: '铅笔', trash: '删除', range: '区间', restore: '恢复',
   note: '便签', minus: '收起', horizontal: '横向', vertical: '纵向', eyeOff: '隐藏', more: '更多', check: '完成', warning: '警告', arrowUpRight: '外链',
 });
 

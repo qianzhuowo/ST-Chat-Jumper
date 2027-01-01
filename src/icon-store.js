@@ -1,3 +1,4 @@
+import { selectionRefs } from './selection-layout.js';
 import { normalizeUserIcon, sanitizeIconPath, setUserIcons, getUserIcons } from './icon-library.js';
 import { USER_FILE_URL, readUserJson, writeUserJson } from './user-file.js';
 
@@ -26,21 +27,28 @@ export function migrateInlinePaths(config, icons) {
   for (const scheme of config.schemes || []) for (const menu of scheme.menus || []) for (const item of menu.items || []) visit(item);
   return { icons: list, moved };
 }
-// Counts references in the live config and, when given, the saved scheme library.
+// All scheme transfers, icon usage counts and removal use the same traversal.
+export function visitIconRefs(raw, visit) {
+  const each = list => Array.isArray(list) ? list : [];
+  function ref(obj, key) {
+    if (!obj || typeof obj[key] !== 'string') return;
+    visit({ get: () => obj[key], set: v => { if (v) obj[key] = v; else delete obj[key]; } });
+  }
+  for (const group of [raw, ...each(raw.schemes), ...each(raw.actions), ...each(raw.appearances)]) {
+    ref(group?.appearance, 'centerIconId');
+    for (const menu of each(group?.menus)) for (const item of each(menu?.items)) ref(item, 'iconId');
+  }
+  for (const item of selectionRefs(raw.selections)) ref(item, 'iconId');
+  for (const item of each(raw.selectionActions?.items)) ref(item, 'iconId');
+}
 export function iconUsage(config, iconId, library = null) {
   let count = 0;
-  const each = menus => { for (const m of menus || []) for (const i of m.items || []) if (i.iconId === iconId) count++; };
-  each(config.menus); for (const s of config.schemes || []) each(s.menus);
-  if (config.appearance?.centerIconId === iconId) count++;
-  for (const s of library?.actions || []) each(s.menus);
-  for (const s of library?.appearances || []) if (s.appearance?.centerIconId === iconId) count++;
+  for (const data of [config, library]) if (data) visitIconRefs(data, ref => { if (ref.get() === iconId) count++; });
   return count;
 }
-// Removes one icon reference everywhere in a scheme library (in place); returns whether anything changed.
 export function stripIconFromLibrary(library, iconId) {
   let changed = false;
-  for (const s of library.actions) for (const m of s.menus) for (const i of m.items) if (i.iconId === iconId) { delete i.iconId; changed = true; }
-  for (const s of library.appearances) if (s.appearance.centerIconId === iconId) { delete s.appearance.centerIconId; changed = true; }
+  visitIconRefs(library, ref => { if (ref.get() === iconId) { ref.set(null); changed = true; } });
   return changed;
 }
 

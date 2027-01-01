@@ -1,17 +1,18 @@
-import { ACTION_TYPES } from './action-catalog.js';
+import { ACTION_TYPES, findCatalogAction } from './action-catalog.js';
 import { listQuickReplies, resolveQr } from './quick-replies.js';
 
 // Candidates carry their original identity. Filtering never calls a provider.
-export function openActionSearch(parent, { title, source = '', actions, onPick }) {
+export function openActionSearch(parent, { title, source = '', selectionFirst = false, actions, onPick, onExecute }) {
   const panel = document.createElement('dialog');
   panel.className = 'stcj-action-search';
   panel.setAttribute('aria-label', title);
   panel.innerHTML = `<header><strong></strong><button type="button" aria-label="关闭动作选择器">×</button></header>
     <div class="stcj-search-controls"><input type="search" placeholder="搜索名称、来源或 ID" aria-label="搜索动作" autofocus>
     <button type="button">清空</button></div>
-    <div class="stcj-search-controls"><select aria-label="动作来源"></select><select aria-label="快速回复集" hidden></select></div>
+    <div class="stcj-search-controls"><select aria-label="动作来源"></select><select aria-label="快速回复集" hidden></select>
+    <button type="button" aria-pressed="false" class="stcj-status-pill">选区编辑</button></div>
     <small role="status"></small><div class="stcj-search-results"></div>`;
-  const [close, clear] = panel.querySelectorAll('button');
+  const [close, clear, selection] = panel.querySelectorAll('button');
   const [kind, sets] = panel.querySelectorAll('select');
   const input = panel.querySelector('input');
   const status = panel.querySelector('small');
@@ -32,6 +33,7 @@ export function openActionSearch(parent, { title, source = '', actions, onPick }
   const rank = action => action.disabled ? 2 : action.selected ? 1 : 0;
   const rows = [...actions].sort((a, b) => rank(a) - rank(b)).map(action => {
     const { type, id, label, selected, disabled } = action;
+    const selectionEdit = type === 'plugin' && !!findCatalogAction(id)?.selectionEdit;
     const origin = type === 'external' && id.startsWith('dom:') ? '第三方按钮 · 拾取' : ACTION_TYPES[type]?.label ?? type;
     const row = document.createElement('button');
     row.type = 'button';
@@ -39,7 +41,8 @@ export function openActionSearch(parent, { title, source = '', actions, onPick }
     const name = document.createElement('span');
     name.textContent = label;
     const detail = document.createElement('small');
-    detail.textContent = names.get(label) > 1 ? `${origin} · ${id}` : origin;
+    const category = selectionEdit ? `${origin} · 选区编辑` : origin;
+    detail.textContent = names.get(label) > 1 ? `${category} · ${id}` : category;
     row.append(name, detail);
     if (disabled || selected) {
       const badge = document.createElement('span');
@@ -55,29 +58,48 @@ export function openActionSearch(parent, { title, source = '', actions, onPick }
         status.textContent = '该快捷回复已失效，请重新打开选择器。';
         return;
       }
+      if (onExecute && type === 'plugin' && id === 'deleteSelection') {
+        onExecute(current, row).then(done => { if (done) panel.close(); });
+        return;
+      }
       panel.close();
-      onPick(current);
+      (onExecute || onPick)(current);
     };
     list.append(row);
-    return { row, type, id, text: `${label} ${origin} ${id}`.toLowerCase() };
+    return { row, type, id, selectionEdit, text: `${label} ${category} ${id}`.toLowerCase() };
   });
-  let qrIds;
+  const hasSelectionEdits = rows.some(entry => entry.selectionEdit);
+  let qrIds, selectionOnly = false;
   function filter() {
     const words = input.value.trim().toLowerCase().split(/\s+/);
     let count = 0;
     for (const entry of rows) {
-      const match = (!kind.value || kind.value === entry.type) && (!qrIds || qrIds.has(entry.id)) && words.every(word => entry.text.includes(word));
+      const match = (selectionOnly ? entry.selectionEdit : !kind.value || kind.value === entry.type) && (!qrIds || qrIds.has(entry.id)) && words.every(word => entry.text.includes(word));
       entry.row.hidden = !match;
       if (match) count++;
     }
     list.scrollTop = 0;
     status.textContent = count ? `${count} 项 · ↑↓ 选择，Enter 确认` : '没有匹配的动作，请更换来源或清空搜索。';
   }
+  if (selectionFirst && hasSelectionEdits) {
+    kind.add(new Option('选区编辑', 'selection'), 0);
+    kind.value = 'selection';
+  }
   function changeSource() {
+    selectionOnly = kind.value === 'selection';
+    selection.hidden = !hasSelectionEdits || selectionFirst || !!kind.value && kind.value !== 'plugin';
+    selection.setAttribute('aria-pressed', String(selectionOnly));
+    selection.textContent = selectionOnly ? '✓ 选区编辑' : '选区编辑';
     sets.hidden = kind.value !== 'qr';
     qrIds = sets.hidden || !sets.selectedIndex ? null : new Set(listQuickReplies(sets.selectedIndex === 1 ? null : sets.value).map(a => a.id));
     filter();
   }
+  selection.onclick = () => {
+    selectionOnly = !selectionOnly;
+    selection.setAttribute('aria-pressed', String(selectionOnly));
+    selection.textContent = selectionOnly ? '✓ 选区编辑' : '选区编辑';
+    filter();
+  };
   kind.onchange = sets.onchange = changeSource;
   input.oninput = filter;
   clear.onclick = () => { input.value = ''; kind.value = ''; sets.selectedIndex = 0; changeSource(); input.focus(); };
@@ -104,4 +126,5 @@ export function openActionSearch(parent, { title, source = '', actions, onPick }
   changeSource();
   parent.append(panel);
   panel.showModal();
+  return panel;
 }

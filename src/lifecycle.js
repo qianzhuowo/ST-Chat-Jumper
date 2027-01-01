@@ -3,7 +3,7 @@ import * as constants from './constants.js';
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "buildUI",
-  "destroyRadial",
+  "destroyRadial", "destroySelectionActions",
   "destroyRadialSettings",
   "destroyOutline",
   "destroyToolbarEntry",
@@ -73,11 +73,19 @@ export function createFeature({ state, dependencies }) {
       return;
     }
 
+    const ctx = dependencies.getHostContext();
+    const ext = ctx?.extensionSettings?.[constants.EXT_SETTINGS_KEY];
+    if (typeof ext?.selectionActions?.highlight === 'boolean') {
+      ext.quickEditHighlight ??= ext.selectionActions.highlight;
+      delete ext.selectionActions.highlight;
+      ctx.saveSettingsDebounced?.();
+    }
     dependencies.buildUI();
   }
 
   function installCleanup(root, onResize, detachMessageInvalidation) {
     window[`${constants.PLUGIN_NS}Cleanup`] = () => {
+      dependencies.destroySelectionActions();
       dependencies.destroyRadial();
       dependencies.destroyRadialSettings();
       dependencies.closeSettingsWindow();

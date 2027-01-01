@@ -4,13 +4,9 @@ const { ready, createHarness } = require('./module-harness.cjs');
 
 test.before(() => ready);
 
-function fixture(raw, displayText, selectedText, start = displayText.lastIndexOf(selectedText)) {
-  const message = { mes: raw, swipes: ['其他？！', raw], swipe_id: 1 };
+function fixture(raw, displayText, selectedText, start = displayText.lastIndexOf(selectedText), extra) {
+  const message = { mes: raw, swipes: ['其他？！', raw], swipe_id: 1, extra };
   const mesEl = { isConnected: true, getAttribute: () => '0' }, container = { textContent: displayText };
-  const selection = {
-    mesEl, mesId: 0, selectionCtx: { displayText, selectedText, start, end: start + selectedText.length },
-    source: { chatId: 'a', message, text: raw, swipe: 1, container },
-  };
   const calls = [];
   const ctx = {
     chat: [message], chatId: 'a', extensionSettings: {}, ARGUMENT_TYPE: { STRING: 'string' },
@@ -32,10 +28,16 @@ function fixture(raw, displayText, selectedText, start = displayText.lastIndexOf
     window: { SillyTavern }, document: { querySelector: () => null },
     getReadingMessage: () => mesEl, getMessageElement: () => mesEl, getMessageTextContainer: () => container, toastInfo() {},
   });
+  const selection = api.captureFloorTarget(mesEl, { displayText, selectedText, start, end: start + selectedText.length }, null, container);
+  const replace = show => {
+    api.showHostDialog = show;
+    return api.executeShortcutAction({ type: 'plugin', id: 'replaceSelection' }, selection);
+  };
   const ref = api.listShortcutActions().find(a => a.label === '将？！或者！？改为？');
   assert.equal(ref.type, 'script');
   const tone = (target = selection) => api.executeShortcutAction(api.listShortcutActions().find(a => a.label === '防夸张'), target);
-  return { ctx, ref, message, calls, tone, run: () => api.executeShortcutAction(ref, selection), empty: () => api.executeShortcutAction(ref) };
+  const edit = (id, target = selection) => api.executeShortcutAction({ type: 'plugin', id }, target);
+  return { api, selection, edit, ctx, ref, message, calls, tone, replace, run: () => api.executeShortcutAction(ref, selection), empty: () => api.executeShortcutAction(ref) };
 }
 
 test('防夸张 processes the reading floor once even with legacy settings and a held row', async () => {
@@ -107,6 +109,67 @@ test('edited example keeps its identity and accepts only literal punctuation rul
   assert.equal(f.message.mes, '？！。');
 });
 
+test('formatting applies only to the chosen occurrence, preserving whitespace and literal dollar signs', async () => {
+  for (const [action, expected] of [['quoteSelection', '“ $& ”'], ['boldSelection', ' **$&** '], ['italicSelection', ' *$&* ']]) {
+    const text = '前 $& 中 $& 后';
+    const f = fixture(text, text, ' $& ');
+    assert.equal(await f.edit(action), true);
+    assert.equal(f.message.mes, `前 $& 中${expected}后`);
+    assert.deepEqual(f.message.swipes, ['其他？！', f.message.mes]);
+    assert.equal(f.calls.at(-1), 'saved');
+  }
+});
+
+test('deleteSelection confirms, rechecks its snapshot and never invokes floor deletion', async () => {
+  for (const outcome of ['cancel', 'stale', 'ok']) {
+    const f = fixture('前中后', '前中后', '中');
+    let floorDeletes = 0;
+    f.api.requestNativeMessageDelete = () => { floorDeletes++; };
+    f.api.showHostDialog = () => assert.fail('unexpected dialog');
+    assert.equal(await f.edit('deleteSelection'), false);
+    assert.equal(f.message.mes, '前中后');
+    if (outcome === 'stale') f.message.swipe_id = 0;
+    if (outcome !== 'cancel') assert.equal(await f.edit('deleteSelection'), outcome === 'ok');
+    assert.equal(floorDeletes, 0);
+    assert.equal(f.message.mes, outcome === 'ok' ? '前后' : '前中后');
+    if (outcome !== 'ok') assert.deepEqual(f.calls, []);
+  }
+});
+
+test('text actions refuse absent, ambiguous and recycled floor selections', async () => {
+  for (const action of ['quoteSelection', 'boldSelection', 'italicSelection', 'deleteSelection']) {
+    const f = fixture('重复重复', '重复', '重复');
+    f.api.showHostDialog = async () => true;
+    assert.equal(await f.edit(action, null), false);
+    assert.equal(await f.edit(action), false);
+    assert.deepEqual(f.calls, []);
+    const recycled = fixture('原文', '原文', '原文');
+    recycled.api.showHostDialog = async () => true;
+    recycled.selection.mesEl.getAttribute = () => '1';
+    assert.equal(await recycled.edit(action), false);
+    assert.deepEqual(recycled.calls, []);
+    assert.equal(recycled.message.mes, '原文');
+  }
+});
+
+test('literal replacement keeps repeated phrases distinct and validates again after the input dialog', async () => {
+  const raw = '**hi there** + hi there';
+  const make = () => fixture(raw, 'hi there + hi there', 'hi there');
+  const f = make();
+  assert.equal(await f.replace(async () => '$&'), true);
+  assert.equal(f.message.swipes[1], '**hi there** + $&');
+  for (const mutate of [x => x.ctx.chatId = 'b', x => x.message.swipe_id = 0, x => x.message.mes = 'changed', x => x.message.extra = { display_text: 'changed' }]) {
+    const stale = make();
+    assert.equal(await stale.replace(async () => { mutate(stale); return ''; }), false);
+    assert.deepEqual(stale.calls, []);
+    assert.equal(stale.message.swipes[1], raw);
+  }
+  const changed = make();
+  changed.ctx.eventSource.emit = async () => { changed.message.mes = 'another writer'; };
+  assert.equal(await changed.replace(async () => 'ok'), false);
+  assert.deepEqual(changed.calls, []);
+});
+
 test('browser line breaks and formatting do not shift the selection into hidden markup', async () => {
   const f = fixture('第一段？！\n**第二段？！**<span title="！？">后面！？</span>', '第一段？！第二段？！后面！？', '第二段？！后面！？');
   assert.equal(await f.run(), true);
@@ -115,8 +178,7 @@ test('browser line breaks and formatting do not shift the selection into hidden 
 });
 
 test('a rewritten prefix leaves unique anchors usable; display-only punctuation aborts the whole change', async () => {
-  const f = fixture('[raw]你还好吗？！', '前缀你还好吗？！', '？！');
-  f.message.extra = { display_text:'前缀你还好吗？！' };
+  const f = fixture('[raw]你还好吗？！', '前缀你还好吗？！', '？！', undefined, { display_text:'前缀你还好吗？！' });
   assert.equal(await f.run(), true);
   assert.equal(f.message.mes, '[raw]你还好吗？');
   assert.equal(f.message.extra.display_text, '前缀你还好吗？');

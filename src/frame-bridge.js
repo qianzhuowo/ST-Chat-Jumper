@@ -18,6 +18,13 @@ const CHAT_FRAME_SELECTOR = '#chat .mes[mesid] iframe';
  * @property {number} y Host viewport Y.
  */
 
+export function frameGeometry(frame) {
+  const rect = frame.getBoundingClientRect();
+  const sx = frame.offsetWidth ? rect.width / frame.offsetWidth : 1;
+  const sy = frame.offsetHeight ? rect.height / frame.offsetHeight : 1;
+  return { left: rect.left + frame.clientLeft * sx, top: rect.top + frame.clientTop * sy, sx, sy };
+}
+
 export function createFeature() {
   const subscriptions = new Set();
   /** @type {Map<HTMLIFrameElement, Document|null>} */
@@ -35,11 +42,9 @@ export function createFeature() {
   function surfaceInput(event, frame) {
     let x = event.clientX, y = event.clientY;
     if (frame && Number.isFinite(x) && Number.isFinite(y)) {
-      const rect = frame.getBoundingClientRect();
-      const sx = frame.offsetWidth ? rect.width / frame.offsetWidth : 1;
-      const sy = frame.offsetHeight ? rect.height / frame.offsetHeight : 1;
-      x = rect.left + (frame.clientLeft + x) * sx;
-      y = rect.top + (frame.clientTop + y) * sy;
+      const { left, top, sx, sy } = frameGeometry(frame);
+      x = left + x * sx;
+      y = top + y * sy;
     }
     return { event, frame, target: frame || event.target, innerTarget: event.target, x, y };
   }

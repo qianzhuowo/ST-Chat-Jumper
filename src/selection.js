@@ -55,15 +55,22 @@ export function createFeature({ state, dependencies }) {
     const mesId = Number(id);
     const message = dependencies.getHostContext()?.chat?.[mesId];
     return { mesEl, mesId, selectionCtx,
-      source: { chatId: dependencies.getCurrentChatId(), message, text: message?.mes, swipe: message?.swipe_id, frame, container },
+      source: { chatId: dependencies.getCurrentChatId(), message, text: message?.mes, display: message?.extra?.display_text, swipe: message?.swipe_id, frame, container },
     };
   }
 
   // Only the focused document owns a live selection. Browsers keep independent,
   // non-collapsed ranges in background frames long after leaving those cards.
-  function getSelectionInfo() {
+  function getSelectionInfo(allowEditor = false) {
     try {
       const active = document.activeElement;
+      if (allowEditor === true && active?.matches?.(constants.QUICK_EDIT.EDIT_TEXTAREA_SELECTOR)) {
+        const mesEl = active.closest('#chat .mes[mesid]');
+        const { value: displayText, selectionStart: start, selectionEnd: end } = active;
+        const selectedText = displayText.slice(start, end);
+        if (!mesEl || !selectedText.trim() || active.disabled || active.readOnly) return null;
+        return captureFloorTarget(mesEl, { displayText, selectedText, start, end, editor: true }, null, active);
+      }
       const frame = dependencies.isChatFrame(active) ? active : null;
       if (!frame && active?.tagName === 'IFRAME') return null;
       const doc = frame ? frame.contentDocument : document;
@@ -72,12 +79,13 @@ export function createFeature({ state, dependencies }) {
       const sel = win.getSelection?.();
       if (sel?.rangeCount !== 1 || sel.isCollapsed) return null;
       const range = sel.getRangeAt(0);
-      const node = range.commonAncestorContainer;
-      const el = node.nodeType === 1 ? node : node.parentElement;
-      if (el?.closest(CONTROL) || el?.closest('button')) return null;
+      const element = node => node?.nodeType === 1 ? node : node?.parentElement;
+      const el = element(range.commonAncestorContainer);
+      if ([el, element(range.startContainer), element(range.endContainer)].some(node => node?.closest(`${CONTROL}, button`))) return null;
       const mesEl = (frame || el)?.closest(MESSAGE);
       if (!mesEl) return null;
       const container = frame ? doc.body : dependencies.getMessageTextContainer(mesEl);
+      if (!container || container === mesEl) return null;
       const selectionCtx = getSelectionContextInElement(container, { win, doc });
       if (!selectionCtx?.selectedText.trim()) return null;
       return captureFloorTarget(mesEl, selectionCtx, frame, container);
@@ -87,15 +95,23 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
+  // Opening an editor replaces the rendered body but must not change the source.
+  function isFloorCurrent({ mesEl, mesId, source }) {
+    const { message } = source;
+    return !!message && source.chatId === dependencies.getCurrentChatId() && mesEl.isConnected &&
+      dependencies.getMessageElement(mesId) === mesEl && dependencies.getHostContext()?.chat?.[mesId] === message &&
+      message.mes === source.text && message.swipe_id === source.swipe && message.extra?.display_text === source.display;
+  }
+
   // Check the original floor and rendered text, not the live Selection: opening
   // a wheel may collapse it. A recycled floor number is not the same message.
   function isSelectionCurrent({ mesEl, mesId, selectionCtx, source }) {
     try {
-      const { frame, container, message } = source;
-      if (source.chatId !== dependencies.getCurrentChatId() || !mesEl.isConnected ||
-          dependencies.getMessageElement(mesId) !== mesEl || dependencies.getHostContext()?.chat?.[mesId] !== message ||
-          message?.mes !== source.text || message?.swipe_id !== source.swipe) return false;
-      if (!selectionCtx) return !!message;
+      const { frame, container } = source;
+      if (!isFloorCurrent({ mesEl, mesId, source })) return false;
+      if (!selectionCtx) return true;
+      if (selectionCtx.editor) return mesEl.contains(container) && !container.disabled && !container.readOnly &&
+        container.value === selectionCtx.displayText && container.selectionStart === selectionCtx.start && container.selectionEnd === selectionCtx.end;
       if (frame) {
         if (frame.closest(MESSAGE) !== mesEl || frame.contentDocument?.body !== container) return false;
       } else if (dependencies.getMessageTextContainer(mesEl) !== container) return false;
@@ -216,10 +232,15 @@ export function createFeature({ state, dependencies }) {
     for (const match of selectedText.matchAll(patterns)) {
       const token = match[0], i = start + match.index;
       while (pos < visible.map.length && visible.map[pos] < i) pos++;
-      if (visible.map[pos] !== i) return null;
-      const offset = exact ? pos : anchoredOffset(source.norm, visible.norm, pos, token.length);
-      const from = source.map[offset];
-      if (from == null || !raw.startsWith(token, from) || from < (ranges.at(-1)?.end ?? 0)) return null;
+      // The normalized projection omits spaces and Markdown. Anchor in projected
+      // units but require the entire literal token (including whitespace) in raw.
+      let limit = pos;
+      while (limit < visible.map.length && visible.map[limit] < i + token.length) limit++;
+      if (limit === pos) return null;
+      const offset = exact ? pos : anchoredOffset(source.norm, visible.norm, pos, limit - pos);
+      if (offset < 0) return null;
+      const from = source.map[offset] - (visible.map[pos] - i);
+      if (!Number.isInteger(from) || !raw.startsWith(token, from) || from < (ranges.at(-1)?.end ?? 0)) return null;
       ranges.push({ start: from, end: from + token.length });
     }
     return ranges;
@@ -440,5 +461,5 @@ export function createFeature({ state, dependencies }) {
     return best;
   }
 
-  return { captureFloorTarget, getSelectionContextInElement, getSelectionInfo, isSelectionCurrent, locateUniqueSelection, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
+  return { captureFloorTarget, getSelectionContextInElement, getSelectionInfo, isFloorCurrent, isSelectionCurrent, locateUniqueSelection, normalizeAndMap, commonSuffixLen, commonPrefixLen, findBestMatchInEditor, computeMatchWithFallbacks, pickBetterMatch, mapMatchToTextarea, computeBestMatchForTextarea };
 }

@@ -1,5 +1,8 @@
 # Dependencies and package-manager caches (keep package manifests/lockfiles).
 node_modules/
+.pnpm-store-v*/
+.yarn/unplugged-cache/
+.bun-cache/
 .pnpm-store/
 .npm/
 .yarn/cache/
@@ -11,6 +14,11 @@ node_modules/
 /out/
 /release/
 /artifacts/
+/target/
+/.build/
+/packages-output/
+*.mjs.map
+*.cjs.map
 *.tgz
 /*.zip
 *.js.map
@@ -63,6 +71,18 @@ blob-report/
 playwright/.cache/
 playwright/.auth/
 /test-output/
+/test-reports/
+/test-screenshots/
+/test-profiles/
+/.test-tmp/
+/.vitest/
+/.test-cache/
+/coverage*.json
+/*.tap
+/*.test.js
+/*.test.mjs
+/*.spec.cjs
+/*.spec.mjs
 /reports/
 /traces/
 /recordings/
@@ -82,6 +102,10 @@ playwright/.auth/
 # This also excludes test JSON, screenshots, logs and validation output.
 /tests/*
 !/tests/*.test.cjs
+/tests/e2e-*.test.cjs
+/tests/manual-*.test.cjs
+/tests/*.manual.test.cjs
+/tests/*-manual.test.cjs
 /tests/live-*.test.cjs
 /tests/local-*.test.cjs
 /tests/smoke-*.test.cjs

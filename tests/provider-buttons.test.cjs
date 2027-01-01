@@ -45,6 +45,7 @@ test('page visibility, fixed bindings, rename and icon overrides stay independen
   Object.assign(cell, { action: { type: 'qr', id: action.id }, label: '原名', qrCustomLabel: false });
   const settings = createFeature({ state: {}, dependencies: {} });
   settings.saveButtonSettings([{ id: 'qr:' + action.id, enabled: true, iconId: 'tb:chevronUp' }]);
+  config.selections = [{ rows: [{ items: [{ ...cell.action, children: [{ ...cell.action }] }] }] }];
   qr.dom.isConnected = false;
   qr.label = '新名';
   assert.equal(listQuickReplies(null).length, 0);
@@ -56,6 +57,9 @@ test('page visibility, fixed bindings, rename and icon overrides stay independen
   const stored = settings.getButtonSettings().find(b => b.id.startsWith('qr:'));
   assert.equal(stored.iconId, 'tb:chevronUp');
   assert.equal(stored.id, 'qr:' + cell.action.id);
+  const selected = config.selections[0].rows[0].items[0];
+  assert.equal(selected.id, cell.action.id);
+  assert.equal(selected.children[0].id, cell.action.id);
   resolveQr(cell.action.id).execute();
   assert.deepEqual(calls, [['A', 7], ['B', 7]]);
   cell.qrCustomLabel = true;

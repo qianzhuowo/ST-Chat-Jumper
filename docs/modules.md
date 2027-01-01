@@ -30,14 +30,18 @@ index.js → application.js → 功能工厂
 | `host.js` | 宿主上下文/事件名兼容、弹窗、聊天滚动容器、swipe/editor/chat-jump API、宿主样式恢复 |
 | `navigation.js` | 视口锚点、楼层跳转、即时滚动、可见楼层观察器、快速翻页；`watchCurrentFloor` 是所有“当前楼层”实时展示的唯一订阅源 |
 | `outline.js` | 楼层大纲面板、筛选、分页（只构建当前页的行）、跳转与气泡组原地预览（复用收藏预览的格式化/净化管线）、面板拖动/缩放与日间/夜间主题 |
-| `action-search.js` | 轮盘、悬浮条共用动作选择器；过滤候选快照，只回传选择，不执行业务动作 |
+| `action-search.js` | 轮盘、悬浮条、选区工具栏共用动作选择器；过滤候选快照，只回传选择，不执行业务动作 |
 | `toolbar-editor.js` | 悬浮条实样编辑器，管理当前所选条和按钮，复用 toolbar 的布局，不绑定真实动作 |
 | `toolbar-entry.js` | 快捷隐藏/显示悬浮条的便捷入口：按设置插入发送栏左/右侧或 Quick Reply 按钮栏，宿主重绘后重新插入；执行与设置按钮相同的 `toggleToolbarVisibility` |
 | `swipe-previewer.js` | Swipe Previewer 扩展联动：检测其消息按钮是否存在，按“选中楼层 → 当前楼层”的同一规则点击对应楼层的原生按钮 |
 | `range.js` | 楼层/区间解析、区间事务、前后翻段、恢复默认视图；守护 tt managed DOM 所有权 |
 | `message-content.js` | 消息文本、swipe 分支和当前快照读取 |
 | `frame-bridge.js` | 聊天输入面：`listenChatSurface` 同时监听宿主 document 与楼层内同源卡片 iframe（LittleWhiteBox / JS-Slash-Runner），把 iframe 事件换算为宿主坐标并归属到 iframe 元素；轮盘手势、点选收藏、快速编辑外部点击都只经此入口 |
-| `selection.js` | 选中文字提取、归一化、编辑框文本匹配/偏移映射 |
+| `selection.js` | 选中文字提取、楼层与正文快照校验、编辑框文本匹配、严格写入映射 |
+| `selection-actions.js` | 订阅聊天输入面、合并视口测量、持有本次选区，向注册表分发动作，不自行写消息 |
+| `selection-layout.js` / `selection-view.js` | 选区布局归一化与引用遍历；预览和实用工具栏共享行、按钮、分隔符、子菜单与提示浮层 |
+| `selection-editor.js` | 按设备管理草稿、跨行拖放、撤回、保护未保存修改，预览仅定位草稿中的单元 |
+| `scheme-store.js` | 统一管理轮盘动作、外观和选区布局三类方案，迁移、冲突改名、重新分配 ID 和备份绑定 |
 | `editing.js` | 快速编辑生命周期、高亮定位、外部点击保存、宿主原生删除委托 |
 | `actions.js` | 工具栏 action 分派，不放 UI 模板或持久化实现 |
 | `toolbar.js` | 单一根容器下的 1–3 个 .stcj-bar、共享预览模板、每条定位/方向/折叠/拖动和动作绑定 |
@@ -82,6 +86,7 @@ index.js → application.js → 功能工厂
 
 - `#stcj-root` 是共同的事件和生命周期边界。`toolbar.js` 对每条使用相同的 `createBar` / `applyBarLayout`；`createToolbarPreview` 仅渲染、不执行动作。条与预览内用 `data-button-id` 标识可排序项，`data-action` 标识实际动作，收藏组仍是一个可排序项。只供悬浮条用的入口标为 `toolbarOnly`，不向轮盘注册自呼出动作。
 - `settings.js` 从浏览器的 `st_chat_jumper_settings_v1` 读取 `toolbarCount` 和 `bars[0..2]`，沿用原键并将旧平铺字段读入第一条。酒馆扩展配置保存 `toolbarButtons[index]`，首次编辑时迁入原 `buttons`。减少数量不删除任何槽。
+- 选区工具栏配置在 `extensionSettings['ST-Chat-Jumper'].selectionActions`（`enabled`、`inEditor`、`highlight` 及 `pc/mobile: {scheme, mode}`，空方案 ID 表示内建默认布局；设备按 `(pointer: coarse)` 区分）。布局存入 `stcj-radial-schemes.json` 的 `selections`，每个方案含 `rows: [{line?, items}]`；单元是 `{separator:true}`、动作 `{type,id,name?,iconId?}` 或独立菜单 `{children,name?,iconId?}`，只接受一层子项。旧 `items/iconsOnly` 仅在方案文件写入成功后改为双端绑定。`selection-schemes.js` 负责两页共用的方案操作。工具栏只在启用时挂载，拖选结束后读取选区，按下按钮保留原生选区，「更多」打开共用选择器后沿用快照。`copySelection`、`replaceSelection` 与其他动作一样进入注册表。替换与脚本标点处理共用 `replaceSelectedText`：等待输入后校验快照、严格映射原文，消息事件返回后复核目标再继续刷新和保存；快编进入酒馆编辑器后只核对楼层来源，不再要求旧正文 DOM 存在。
 - 共享订阅和菜单只挂一次；重用同一收藏面板，打开时移到来源条。动作入口 `handleAction(action, { index, selectionInfo })`：轮盘通过 `toolbarTarget` 解析目录默认值和动作引用的 `target`（从 0 开始或 `all`），当前设备未启用的条不执行。`hiddenBars` 从旧 `globalHidden` 迁移，全局隐藏由已启用条的状态推导。未传选区的直接动作读取实时选区，轮盘的 null 表示触发时确实未选字。涉及选区的轮盘动作在执行前核验消息来源，过期时拒绝操作。
 
 ## 添加功能
@@ -118,4 +123,4 @@ node --test tests/compatibility.test.cjs tests/instant-navigation.test.cjs tests
 
 ### v2 可视化设置与渲染边界
 
-`radial-view.js` 提供原创极坐标扇区几何、共享菜单视图和有效内径计算，设置预览与真实轮盘使用同一实现。`radial-config.js` 管理 v1→v2 迁移、配色 / 每菜单覆盖 / 命名方案归一化；主菜单覆盖提升到唯一全局外观，子菜单可继承或独立。`radial-settings.js` 管理六分区内的配置编辑、方案快照及安全 JSON 导入，其 ResizeObserver 由 `destroyRadialSettings` 清理。设置外观样式在独立原创 `radial.css`，从 `style.css` 顶部导入；TT 内存验证需同时拦截该资源。
+`radial-view.js` 提供原创极坐标扇区几何、共享菜单视图和有效内径计算，设置预览与真实轮盘使用同一实现。`radial-config.js` 管理 v1→v2 迁移、配色 / 每菜单覆盖 / 命名方案归一化；主菜单覆盖提升到唯一全局外观，子菜单可继承或独立。`radial-settings.js` 管理设置分区内的配置编辑、方案快照及安全 JSON 导入，其 ResizeObserver 由 `destroyRadialSettings` 清理。设置外观样式在独立原创 `radial.css`，从 `style.css` 顶部导入；TT 内存验证需同时拦截该资源。

@@ -1,3 +1,4 @@
+import { selectionRefs } from './selection-layout.js';
 import { EXT_SETTINGS_KEY } from './constants.js';
 
 function actionFor(api, name, qr) {
@@ -58,6 +59,9 @@ export function renameQrRefs(config, before, after) {
   for (const bar of [config.buttons, ...(config.toolbarButtons || [])]) {
     for (const button of bar || []) if (button.id?.startsWith('qr:')) button.id = 'qr:' + rename(button.id.slice(3));
   }
+  for (const item of selectionRefs(config.selections)) {
+    if (item.type === 'qr') item.id = rename(item.id);
+  }
   for (const group of [config.radial, ...(config.radial?.schemes || []), ...(config.actions || [])]) {
     for (const menu of group?.menus || []) for (const item of menu.items || []) {
       if (item.action?.type === 'qr') item.action.id = rename(item.action.id);
@@ -79,6 +83,7 @@ export function watchQuickReplies(services) {
       names.set(set, name);
       if (before === undefined || before === name) continue;
       const config = ctx.extensionSettings?.[EXT_SETTINGS_KEY];
+      services.updateSelectionRefs(data => renameQrRefs(data, before, name));
       if (config && renameQrRefs(config, before, name)) ctx.saveSettingsDebounced();
       services.loadSchemeLibrary().then(library => {
         if (renameQrRefs(library, before, name)) return services.saveSchemeLibrary(library);

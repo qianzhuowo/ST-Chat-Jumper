@@ -1,5 +1,9 @@
 import * as constants from './constants.js';
 
+export function quickEditHighlightEnabled(ctx) {
+  return ctx?.extensionSettings?.[constants.EXT_SETTINGS_KEY]?.quickEditHighlight !== false;
+}
+
 // Explicit cross-feature service contract; linked once by application.js.
 export const requiredServices = [
   "captureWindowScroll",
@@ -18,7 +22,7 @@ export const requiredServices = [
   "getRawMessageTextFromContext",
   "getSelectionContextInElement",
   "getSelectionInfo",
-  "isSelectionCurrent",
+  "isSelectionCurrent", "isFloorCurrent",
   "locateUniqueSelection",
   "listenChatSurface",
   "log",
@@ -85,6 +89,36 @@ export function createFeature({ state, dependencies }) {
     return div;
   }
 
+  function styleMirror(mirror, textarea, style) {
+    mirror.style.width = `${textarea.clientWidth}px`;
+    mirror.style.padding = `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`;
+    mirror.style.font = style.font;
+    mirror.style.fontSize = style.fontSize;
+    mirror.style.fontFamily = style.fontFamily;
+    mirror.style.fontWeight = style.fontWeight;
+    mirror.style.lineHeight = style.lineHeight;
+    mirror.style.letterSpacing = style.letterSpacing;
+    mirror.style.textTransform = style.textTransform;
+    mirror.style.textIndent = style.textIndent;
+    mirror.style.tabSize = style.tabSize;
+
+  }
+  function editorSelectionRect(textarea) {
+    const mirror = ensureQuickEditMirror(textarea);
+    styleMirror(mirror, textarea, getComputedStyle(textarea));
+    mirror.textContent = textarea.value;
+    const range = document.createRange();
+    range.setStart(mirror.firstChild, textarea.selectionStart);
+    range.setEnd(mirror.firstChild, textarea.selectionEnd);
+    const rect = range.getBoundingClientRect(), origin = mirror.getBoundingClientRect();
+    mirror.textContent = '';
+    const box = textarea.getBoundingClientRect();
+    const dx = box.left + textarea.clientLeft - origin.left - textarea.scrollLeft;
+    const dy = box.top + textarea.clientTop - origin.top - textarea.scrollTop;
+    return { left: Math.max(box.left, rect.left + dx), right: Math.min(box.right, rect.right + dx),
+      top: Math.max(box.top, rect.top + dy), bottom: Math.min(box.bottom, rect.bottom + dy) };
+  }
+
   function scrollTextareaToSelection(textarea, rangeStart, rangeEnd) {
     try {
       const mirror = ensureQuickEditMirror(textarea);
@@ -100,18 +134,7 @@ export function createFeature({ state, dependencies }) {
         ? lineHeight
         : (parseFloat(style.fontSize) || 16) * 1.4;
 
-      mirror.style.width = `${textarea.clientWidth}px`;
-      mirror.style.padding = `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`;
-      mirror.style.font = style.font;
-      mirror.style.fontSize = style.fontSize;
-      mirror.style.fontFamily = style.fontFamily;
-      mirror.style.fontWeight = style.fontWeight;
-      mirror.style.lineHeight = style.lineHeight;
-      mirror.style.letterSpacing = style.letterSpacing;
-      mirror.style.textTransform = style.textTransform;
-      mirror.style.textIndent = style.textIndent;
-      mirror.style.tabSize = style.tabSize;
-
+      styleMirror(mirror, textarea, style);
       mirror.textContent = '';
       mirror.append(document.createTextNode(text.substring(0, anchor)));
 
@@ -146,15 +169,26 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  async function replaceSelectionPunctuation(info, patterns, replacement) {
+  async function replaceSelectedText(info, patterns, replacement) {
     const ctx = dependencies.getHostContext();
-    if (!info || !dependencies.isSelectionCurrent(info) || getCurrentEditTextarea()) {
+    if (info?.selectionCtx?.editor) {
+      const editor = info.source.container;
+      if (editor !== getCurrentEditTextarea() || !dependencies.isSelectionCurrent(info)) throw new Error('编辑框或选区已变化');
+      const { start, end, selectedText } = info.selectionCtx;
+      const value = selectedText.replace(patterns, replacement);
+      editor.focus({ preventScroll: true });
+      editor.setRangeText(value, start, end, 'select');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (!info?.selectionCtx?.selectedText || !dependencies.isSelectionCurrent(info) ||
+        info.mesEl.getAttribute('mesid') !== String(info.mesId) || getCurrentEditTextarea()) {
       throw new Error('楼层已变化或正在编辑，请重新选择正文');
     }
     const { mesId, selectionCtx, source: { message, text, swipe } } = info;
     function replaceIn(raw) {
       const ranges = dependencies.locateUniqueSelection(raw, selectionCtx, patterns);
-      if (!ranges) throw new Error('标点与原文不一致或上下文重复，未修改。请检查显示正则或在编辑器中修改。');
+      if (!ranges) throw new Error('选区与原文不一致或上下文重复，未修改。请检查显示正则或在编辑器中修改。');
       let result = '', cursor = 0;
       for (const range of ranges) {
         result += raw.slice(cursor, range.start) + replacement(raw.slice(range.start, range.end));
@@ -178,8 +212,9 @@ export function createFeature({ state, dependencies }) {
     async function emit(type) {
       if (type && ctx.eventSource?.emit) await ctx.eventSource.emit(type, mesId);
       if (dependencies.getCurrentChatId() !== info.source.chatId ||
-          dependencies.getHostContext()?.chat?.[mesId] !== message || message.swipe_id !== swipe) {
-        throw new Error('编辑期间聊天或分支已切换，已停止刷新。');
+          dependencies.getHostContext()?.chat?.[mesId] !== message || message.swipe_id !== swipe ||
+          message.mes !== next || (swipes?.length && message.swipes?.[swipe] !== next)) {
+        throw new Error('编辑期间消息已变化，已停止刷新和保存。');
       }
     }
     await emit(events.MESSAGE_EDITED);
@@ -229,13 +264,58 @@ export function createFeature({ state, dependencies }) {
     if (root) updateQuickEditButton(root);
   }
 
+  // Project the changed source interval onto rendered text, never inserting spans into host markup.
+  function flashChange(body, before, after) {
+    if (!after || before === after) return;
+    let start = 0, tail = 0;
+    const limit = Math.min(before.length, after.length);
+    while (start < limit && before[start] === after[start]) start++;
+    while (tail < limit - start && before.at(-tail - 1) === after.at(-tail - 1)) tail++;
+    let end = after.length - tail;
+    if (end === start) { if (start) start--; else end++; }
+    if (/[\uDC00-\uDFFF]/.test(after[start])) start--;
+    if (/[\uDC00-\uDFFF]/.test(after[end])) end++;
+    const selectedText = after.slice(start, end);
+    const hit = dependencies.locateUniqueSelection(body.textContent, { start, end, selectedText, displayText: after }, /^[\s\S]+$/g)?.[0];
+    if (!hit) return;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let offset = 0;
+    for (let node; (node = walker.nextNode()); offset += node.length) {
+      if (hit.start >= offset && hit.start < offset + node.length) range.setStart(node, hit.start - offset);
+      if (hit.end > offset + node.length) continue;
+      range.setEnd(node, hit.end - offset);
+      if (range.toString() !== selectedText) return;
+      const mark = new Highlight(range);
+      CSS.highlights.set('stcj-edit', mark);
+      setTimeout(() => {
+        if (CSS.highlights.get('stcj-edit') !== mark) return;
+        CSS.highlights.delete('stcj-edit');
+        CSS.highlights.set('stcj-edit-fade', mark);
+        setTimeout(() => { if (CSS.highlights.get('stcj-edit-fade') === mark) CSS.highlights.delete('stcj-edit-fade'); }, 450);
+      }, 1500);
+      return;
+    }
+  }
+
   function attachQuickEditMonitor(mesEl) {
     if (!state.editing.quickEditState) return;
     const editState = state.editing.quickEditState;
     const ctx = dependencies.getHostContext();
     const eventTypes = dependencies.getHostEventTypes(ctx);
     const events = [eventTypes.MESSAGE_UPDATED, eventTypes.MESSAGE_DELETED, eventTypes.CHAT_CHANGED].filter(Boolean);
-    const check = () => { if (state.editing.quickEditState === editState && !getCurrentEditTextarea()) clearQuickEditState(); };
+    const message = ctx?.chat?.[editState.mesId], swipe = message?.swipe_id;
+    const check = () => {
+      if (state.editing.quickEditState !== editState || getCurrentEditTextarea()) return;
+      clearQuickEditState();
+      if (!quickEditHighlightEnabled(dependencies.getHostContext()) || !globalThis.CSS?.highlights || typeof editState.before !== 'string') return;
+      requestAnimationFrame(() => {
+        if (dependencies.getCurrentChatId() !== editState.chatId || dependencies.getHostContext()?.chat?.[editState.mesId] !== message ||
+            !message || message.swipe_id !== swipe || getCurrentEditTextarea() || dependencies.getMessageElement(editState.mesId) !== mesEl) return;
+        const body = getMessageTextContainer(mesEl);
+        if (body && body !== mesEl) flashChange(body, editState.before, message.mes);
+      });
+    };
     const observer = window.MutationObserver ? new MutationObserver(check) : null;
     observer?.observe(mesEl || dependencies.getChatContainer(), { childList: true, subtree: true });
     events.forEach((event) => ctx?.eventSource?.on?.(event, check));
@@ -281,7 +361,7 @@ export function createFeature({ state, dependencies }) {
       if (!state.editing.quickEditState) return;
 
       const root = document.getElementById(constants.ROOT_ID);
-      if (root?.contains(target) || target.closest?.('#stcj-radial')) return;
+      if (root?.contains(target) || target.closest?.('#stcj-radial, #stcj-selection-actions, .stcj-action-search, dialog[open], .popup')) return;
 
       const mesEl = document.querySelector(`#chat .mes[mesid="${state.editing.quickEditState.mesId}"]`);
       if (mesEl && mesEl.contains(target)) return;
@@ -331,6 +411,7 @@ export function createFeature({ state, dependencies }) {
         return false;
       }
 
+      const before = dependencies.getHostContext()?.chat?.[targetMesId]?.mes;
       // 3) 记录选中上下文（用于 textarea 内高亮定位）
       let selectionCtx = null;
       if (selectionInfo?.mesId === targetMesId) selectionCtx = selectionInfo.selectionCtx;
@@ -341,6 +422,7 @@ export function createFeature({ state, dependencies }) {
 
       // 4) 先点击编辑，让酒馆把 textarea 真正挂到当前楼层上
       if (chatId !== dependencies.getCurrentChatId()) return false;
+      if (selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) return false;
       if (!await openMessageEdit(targetMesId)) {
         dependencies.toastWarn('无法打开该楼层的编辑器。');
         return false;
@@ -359,6 +441,7 @@ export function createFeature({ state, dependencies }) {
       dependencies.scrollMessageInChat(mesEl, 'start', 'auto');
       dependencies.restoreWindowScrollStable(winPos);
 
+      if (!mesEl.contains(textarea) || (selectionInfo && !dependencies.isFloorCurrent(selectionInfo))) return false;
       // 6) 在编辑器中高亮定位，并把光标附近内容滚到 textarea 可视区中间
       if (selectionCtx?.selectedText?.trim()) {
         const raw = textarea.value;
@@ -382,10 +465,10 @@ export function createFeature({ state, dependencies }) {
       }
 
       state.editing.quickEditState = {
-        mesId: targetMesId,
+        mesId: targetMesId, before,
         scrollTop,
         scrollEl,
-        selectionCtx,
+        selectionCtx, selectionInfo,
         detachOutside: null,
         detachMonitor: null,
         chatId: dependencies.getCurrentChatId(),
@@ -410,6 +493,12 @@ export function createFeature({ state, dependencies }) {
     state.editing.quickEditBusy = true;
     try {
       const editState = state.editing.quickEditState;
+      if (editState?.selectionInfo && (!dependencies.isFloorCurrent(editState.selectionInfo) ||
+          !editState.selectionInfo.mesEl.contains(existingEditor))) {
+        clearQuickEditState();
+        dependencies.toastWarn('目标消息已变化，已停止快捷保存。');
+        return false;
+      }
       if (editState?.chatId && editState.chatId !== dependencies.getCurrentChatId()) { clearQuickEditState(); return false; }
       const mesEl = (editState ? dependencies.getMessageElement(editState.mesId) : null) || getEditingMessageElement();
       if (!mesEl) {
@@ -446,6 +535,10 @@ export function createFeature({ state, dependencies }) {
   async function handleQuickEditAction(selectionInfo) {
     // 二段式：未在编辑 -> 打开；已在编辑 -> 保存
     if (getCurrentEditTextarea()) {
+      if (selectionInfo && getEditingMessageElement() !== selectionInfo.mesEl) {
+        dependencies.toastWarn('请先完成当前消息编辑。');
+        return false;
+      }
       return quickEditSave();
     }
     return quickEditOpen(selectionInfo);
@@ -508,6 +601,7 @@ export function createFeature({ state, dependencies }) {
 
       // 旧版兼容：先用原生 messageEdit 设置 this_edit_mes_id，再点击原生删除按钮。
       if (!await dependencies.openEditor(targetMesId)) return false;
+      if (selectionInfo && !dependencies.isFloorCurrent(selectionInfo)) return false;
       const deleteButton = mesEl.querySelector('.mes_edit_delete');
       if (!(deleteButton instanceof HTMLElement)) {
         dependencies.toastWarn('未找到 SillyTavern 原生删除按钮。');
@@ -524,5 +618,5 @@ export function createFeature({ state, dependencies }) {
     }
   }
 
-  return { replaceSelectionPunctuation, isElementVisible, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
+  return { editorSelectionRect, replaceSelectedText, isElementVisible, updateQuickEditButton, getMessageTextContainer, ensureQuickEditMirror, scrollTextareaToSelection, scrollMessageToComfortPosition, getCurrentEditTextarea, getEditingMessageElement, waitForEditTextarea, openMessageEdit, clickMessageDoneButton, detachQuickEditOutsideListener, clearQuickEditState, attachQuickEditMonitor, waitForEditorClosed, attachQuickEditOutsideListener, quickEditOpen, quickEditSave, handleQuickEditAction, getSelectedMessageIdForDelete, getNativeSwipeDeletionIndex, requestNativeMessageDelete };
 }

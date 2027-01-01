@@ -2,7 +2,7 @@ import { pickedActions } from './picked-buttons.js';
 import { listScriptButtons } from './script-buttons.js';
 import { listQuickReplies, resolveQr } from './quick-replies.js';
 import { ACTION_CATALOG, toolbarTarget } from './action-catalog.js';
-export const requiredServices = ['getHostContext', 'getReadingMessage', 'captureFloorTarget', 'getMessageTextContainer', 'handleAction', 'replaceSelectionPunctuation', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshActionProviders'];
+export const requiredServices = ['getHostContext', 'getReadingMessage', 'captureFloorTarget', 'getMessageTextContainer', 'handleAction', 'replaceSelectedText', 'isSelectionCurrent', 'isSwipePreviewerAvailable', 'toastInfo', 'getToolbarCount', 'refreshActionProviders'];
 
 // DOM lookup and clicks belong to button-discovery.js. Future action providers register
 // a namespaced ID and handler and keep their own host capability checks.
@@ -49,12 +49,12 @@ export function createFeature({ dependencies }) {
     const action = resolveShortcut(ref);
     return !!action && (!action.requires || !!requirements[action.requires]?.());
   }
-  async function executeShortcutAction(ref, selectionInfo) {
+  async function executeShortcutAction(ref, selectionInfo, trigger) {
     const action = resolveShortcut(ref);
     if (!action) { dependencies.toastInfo('此按钮尚未注册或已失效'); return false; }
     // Never let a stale target fall through to the current (or, for delete, last) floor.
     // Unrelated actions and third-party providers never receive selected chat text.
-    if (action.floorTarget && selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) {
+    if ((action.floorTarget || selectionInfo?.selectionCtx) && selectionInfo && !dependencies.isSelectionCurrent(selectionInfo)) {
       dependencies.toastInfo('目标消息已变化，请重新选择。');
       return false;
     }
@@ -76,14 +76,14 @@ export function createFeature({ dependencies }) {
               displayText, selectedText: displayText, start: 0, end: displayText.length,
             }, null, container);
           }
-          await action.execute({ selectionInfo, replaceSelection: dependencies.replaceSelectionPunctuation });
+          await action.execute({ selectionInfo, replaceSelection: dependencies.replaceSelectedText });
         }
         catch (error) {
           dependencies.toastInfo(error.message);
           return false;
         }
       }
-      else if (action.floorTarget) return (await action.execute({ selectionInfo })) !== false;
+      else if (action.floorTarget) return (await action.execute({ selectionInfo, trigger })) !== false;
       else return (await action.execute()) !== false;
       return true;
     }

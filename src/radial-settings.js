@@ -1,3 +1,4 @@
+import { selectionSchemeTools } from './selection-schemes.js';
 import { PRIMARY_COUNTS, selectedChild, archivedChildren, ownChild, addChild, removeChild, clearCell, swapCells, resizePrimary, swapSlots, affectedByShrink } from './radial-editor.js';
 import { bindCanvasSwap } from './radial-canvas-edit.js';
 import { resolveWheelAppearance, createSectorIcon } from './radial-view.js';
@@ -5,13 +6,14 @@ import { defaultRadialAppearance, normalizeRadialAppearance, normalizeRadialConf
 import { MAX_TOOLBARS } from './constants.js';
 import { toolbarTarget, ACTION_TYPES, actionTypeOf, actionTypeLabel } from './action-catalog.js';
 import { getUserIcons, iconLabel, normalizeUserIcon } from './icon-library.js';
-import { iconUsage, migrateInlinePaths, newIconId, stripIconFromLibrary } from './icon-store.js';
-import { SCHEME_LIMIT, newSchemeId, readSchemeImport, mergeSchemeLibrary, schemeExport } from './scheme-store.js';
+import { iconUsage, visitIconRefs, migrateInlinePaths, newIconId, stripIconFromLibrary } from './icon-store.js';
+import { SCHEME_LIMIT, mergeSelectionBackup, importSchemeFile, mergeSchemeLibrary, schemeExport } from './scheme-store.js';
+import { currentDevice, devices, selectionBackup } from './selection-layout.js';
 import { openActionSearch } from './action-search.js';
 import { qrLabel, resolveQr } from './quick-replies.js';
 import { openIconPicker } from './icon-picker.js';
 
-export const requiredServices = ['getButtonSettings', 'saveButtonSettings', 'refreshButtonLayout', 'getRadialConfig', 'saveRadialConfig', 'listShortcutActions', 'isShortcutActionAvailable', 'cancelRadial', 'createRadialView', 'loadFavoritesPreviewMode', 'saveFavoritesPreviewMode', 'loadIconLibrary', 'saveIconLibrary', 'onIconLibraryChange', 'iconLibraryStatus', 'loadSchemeLibrary', 'saveSchemeLibrary', 'getSchemeLibrary', 'onSchemeLibraryChange', 'schemeLibraryStatus'];
+export const requiredServices = ['getSelectionSettings', 'updateSelectionRefs', 'saveSelectionSettings', 'getButtonSettings', 'saveButtonSettings', 'refreshButtonLayout', 'getRadialConfig', 'saveRadialConfig', 'listShortcutActions', 'isShortcutActionAvailable', 'cancelRadial', 'createRadialView', 'loadFavoritesPreviewMode', 'saveFavoritesPreviewMode', 'loadIconLibrary', 'saveIconLibrary', 'onIconLibraryChange', 'iconLibraryStatus', 'loadSchemeLibrary', 'saveSchemeLibrary', 'getSchemeLibrary', 'onSchemeLibraryChange', 'schemeLibraryStatus'];
 
 const copy = value => JSON.parse(JSON.stringify(value));
 const element = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
@@ -184,6 +186,7 @@ export function createFeature({ dependencies }) {
       });
       dependencies.refreshButtonLayout();
       const library = dependencies.getSchemeLibrary();
+      dependencies.updateSelectionRefs(data => stripIconFromLibrary(data, id));
       if (stripIconFromLibrary(library, id)) dependencies.saveSchemeLibrary(library).catch(error => { status.textContent = `方案中的图标引用未清理：${error.message || error}`; });
       if (!iconUsage(config, id)) { renderEditor(); renderPreviews(); return; }
       change('删除自定义图标', () => {
@@ -593,9 +596,52 @@ export function createFeature({ dependencies }) {
       }
     }
 
-    const schemePage = page('schemes', '方案与备份', '动作和外观分开保存、分开应用。方案存放在酒馆用户目录 user/files/stcj-radial-schemes.json，随 ST / TT 数据一起备份。');
+    const schemePage = page('schemes', '方案与备份', '轮盘动作、外观和选区工具栏独立保存与应用。方案存放在酒馆用户目录 user/files/stcj-radial-schemes.json，随 ST / TT 数据一起备份。');
+    let schemeJson;
+    const schemeTransfer = { exportSchemes, importSchemes };
+    // Bundle only the custom icons the exported data references, so exports stay self-contained.
+    function bundledIcons(raw) { const used = new Set(); visitIconRefs(raw, ref => { if (ref.get()?.startsWith('user:')) used.add(ref.get()); }); return getUserIcons().filter(i => used.has(`user:${i.id}`)); }
+    function exportSchemes(library, fileName) {
+      const data = schemeExport(library, []); data.icons = bundledIcons(data);
+      const text = JSON.stringify(data, null, 2); if (schemeJson) schemeJson.value = text;
+      try {
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const link = element('a'); link.href = url; link.download = `${fileName.replace(/[\\/:*?"<>|]+/g, '_')}.json`; document.body.append(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return '已导出方案文件';
+      } catch { return schemeJson ? '已生成方案 JSON，请从文本框复制' : '无法下载文件'; }
+    }
+    function importSchemes(text, selectionOnly = false) {
+      return importSchemeFile(text, selectionOnly, dependencies.getSchemeLibrary(), mergeImportedIcons, dependencies.saveSchemeLibrary);
+    }
     function buildSchemes() {
-      // Two independent kinds of saved schemes, both kept in the scheme library file.
+      const panel = card(schemePage, '选区工具栏方案', '选择方案后可分别应用到 PC 或手机。新建和复制自动应用到所选设备。');
+      const tools = element('div', 'stcj-selection-tools'); panel.append(tools);
+      const device = element('select'), choice = element('select');
+      device.setAttribute('aria-label', '目标设备'); choice.setAttribute('aria-label', '选区工具栏方案');
+      for (const [id, name] of Object.entries(devices)) device.add(new Option(name, id));
+      device.value = currentDevice(); tools.append(device, choice);
+      const apply = button(tools, '应用', () => {
+        const settings = dependencies.getSelectionSettings();
+        settings[device.value].scheme = choice.value;
+        dependencies.saveSelectionSettings(settings); refreshSelection();
+        status.textContent = `已应用到${devices[device.value]}`;
+      });
+      const manage = selectionSchemeTools(tools, { transfer: schemeTransfer,
+        getLibrary: dependencies.getSchemeLibrary, saveLibrary: dependencies.saveSchemeLibrary,
+        getSettings: dependencies.getSelectionSettings, saveSettings: dependencies.saveSelectionSettings,
+        guard: fn => fn(), lock: value => { panel.inert = value; }, done: refreshSelection,
+        report: text => { status.textContent = text; },
+      });
+      function refreshSelection(id = dependencies.getSelectionSettings()[device.value].scheme) {
+        const library = dependencies.getSchemeLibrary();
+        choice.replaceChildren(new Option('默认布局', ''));
+        for (const item of library.selections) choice.add(new Option(item.label, item.id));
+        choice.value = id; if (choice.selectedIndex < 0) choice.value = '';
+        manage(library, choice.value, device.value);
+        apply.disabled = dependencies.getSelectionSettings()[device.value].scheme === choice.value;
+      }
+      device.onchange = () => refreshSelection(); choice.onchange = () => refreshSelection(choice.value);
       const schemeKinds = {
         actions: { title: '动作方案', save: '保存当前扇区为动作方案', empty: '还没有动作方案。保存后可随时把全部一二级扇区换成这一套。', fallback: '我的动作',
           describe: s => `${s.menus.length} 个轮盘 · ${s.menus.find(m => m.id === 'main')?.items.length || 0} 个主扇区`,
@@ -615,11 +661,17 @@ export function createFeature({ dependencies }) {
         const box = card(schemePage, meta.title, `最多 ${SCHEME_LIMIT} 套。名称可直接在列表里修改。`);
         let name = meta.fallback; const nameInput = field(box, '新方案名称', { value: name, onChange: v => { name = v || meta.fallback; } });
         const list = element('div', 'stcj-scheme-list'); box.append(list);
-        const add = button(box, meta.save, () => updateLibrary(lib => { if (lib[kind].length < SCHEME_LIMIT) lib[kind].push({ id: newSchemeId(kind === 'actions' ? 'a' : 'p', lib[kind]), ...meta.snapshot(name) }); }, `已保存${meta.title}「${name}」`));
+        const add = button(box, meta.save, () => duplicate(kind, meta.snapshot(name)));
         schemeLists[kind] = { list, add, nameInput };
+      }
+      function duplicate(kind, item) {
+        const { library, added } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), { [kind]: [item] });
+        if (!added) { status.textContent = '未能复制，请检查方案数量与来源'; return; }
+        updateLibrary(lib => { lib[kind] = library[kind]; }, `已保存「${library[kind].at(-1).label}」`);
       }
       function renderSchemes() {
         const library = dependencies.getSchemeLibrary(), state = dependencies.schemeLibraryStatus();
+        tools.inert = !state.loaded; refreshSelection();
         for (const [kind, meta] of Object.entries(schemeKinds)) {
           const { list, add } = schemeLists[kind], items = library[kind];
           list.replaceChildren(); add.disabled = !state.loaded || items.length >= SCHEME_LIMIT;
@@ -631,60 +683,51 @@ export function createFeature({ dependencies }) {
             title.addEventListener('change', () => { const v = title.value.trim().slice(0, 40); if (!v || v === scheme.label) { title.value = scheme.label; return; } updateLibrary(lib => { const s = lib[kind].find(x => x.id === scheme.id); if (s) s.label = v; }, '已重命名'); });
             row.append(title, element('small', '', meta.describe(scheme)));
             button(row, '应用', () => meta.apply(scheme));
-            button(row, '导出', () => exportSchemes({ actions: kind === 'actions' ? [scheme] : [], appearances: kind === 'appearances' ? [scheme] : [] }, `stcj-${kind === 'actions' ? 'action' : 'appearance'}-${scheme.label}`));
+            button(row, '复制', () => duplicate(kind, scheme)).disabled = items.length >= SCHEME_LIMIT;
+            button(row, '导出', () => status.textContent = exportSchemes({ [kind]: [scheme] }, `stcj-${kind.slice(0, -1)}-${scheme.label}`));
             button(row, '删除', () => updateLibrary(lib => { lib[kind] = lib[kind].filter(s => s.id !== scheme.id); }, `已删除「${scheme.label}」`));
+
             list.append(row);
           }
         }
       }
 
       const transfer = card(schemePage, '导入导出方案', '方案文件可在设备之间共享；导出时附带用到的自定义图标。导入只会追加，同名方案自动改名，不覆盖现有方案。');
-      const schemeJson = element('textarea', 'stcj-config-json'); schemeJson.rows = 6; schemeJson.spellcheck = false; schemeJson.setAttribute('aria-label', '方案 JSON'); schemeJson.placeholder = '导出的方案 JSON 会出现在这里；也可以粘贴后点「从文本导入」。';
+      schemeJson = element('textarea', 'stcj-config-json'); schemeJson.rows = 6; schemeJson.spellcheck = false; schemeJson.setAttribute('aria-label', '方案 JSON'); schemeJson.placeholder = '导出的方案 JSON 会出现在这里；也可以粘贴后点「从文本导入」。';
       const transferTools = element('div', 'stcj-editor-tools');
       const filePicker = element('input'); filePicker.type = 'file'; filePicker.accept = '.json,application/json'; filePicker.hidden = true;
       transfer.append(schemeJson, transferTools, filePicker);
-      // Bundle only the custom icons the exported data references, so exports stay self-contained.
-      function bundledIcons(raw) { const used = new Set(); visitIconRefs(raw, ref => { if (ref.get()?.startsWith('user:')) used.add(ref.get()); }); return getUserIcons().filter(i => used.has(`user:${i.id}`)); }
-      function exportSchemes(library, fileName) {
-        const data = schemeExport(library, []); data.icons = bundledIcons(data);
-        const text = JSON.stringify(data, null, 2); schemeJson.value = text;
-        try {
-          const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-          const link = element('a'); link.href = url; link.download = `${fileName.replace(/[\\/:*?"<>|]+/g, '_')}.json`; document.body.append(link); link.click(); link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          status.textContent = '已导出方案文件；JSON 同时显示在文本框中，可直接复制';
-        } catch { status.textContent = '已生成方案 JSON，请从文本框复制'; }
-      }
-      function importSchemes(text) {
-        try {
-          if (text.length > 2000000) throw new Error('文件超过 200 万字符上限');
-          const raw = JSON.parse(text);
-          const iconNote = mergeImportedIcons(raw);
-          const { library, added, skipped } = mergeSchemeLibrary(dependencies.getSchemeLibrary(), readSchemeImport(raw));
-          if (!added) throw new Error(skipped ? `方案已达 ${SCHEME_LIMIT} 套上限` : '文件中没有可导入的方案');
-          dependencies.saveSchemeLibrary(library).then(() => { status.textContent = `已导入 ${added} 套方案${skipped ? `，${skipped} 套因数量上限跳过` : ''}${iconNote}`; }, error => { status.textContent = `方案未保存：${error.message || error}`; });
-        } catch (error) { status.textContent = `未导入：${error.message}`; }
-      }
-      button(transferTools, '导出全部方案', () => exportSchemes(dependencies.getSchemeLibrary(), 'stcj-radial-schemes'));
+      const load = text => importSchemes(text).then(note => { status.textContent = note; }, e => { status.textContent = `未导入：${e.message}`; });
+      button(transferTools, '导出全部方案', () => status.textContent = exportSchemes(dependencies.getSchemeLibrary(), 'stcj-radial-schemes'));
       button(transferTools, '从文件导入', () => filePicker.click());
-      button(transferTools, '从文本导入', () => importSchemes(schemeJson.value));
-      filePicker.addEventListener('change', async () => { const file = filePicker.files?.[0]; filePicker.value = ''; if (file) importSchemes(await file.text()); });
+      button(transferTools, '从文本导入', () => load(schemeJson.value));
+      filePicker.addEventListener('change', async () => { const file = filePicker.files?.[0]; filePicker.value = ''; if (file) load(await file.text()); });
 
-      const backup = card(schemePage, '当前配置 JSON', '仅包含本插件当前轮盘配置（不含已保存方案），不包含聊天、API 或宿主设置。文本不会作为代码运行。');
+      const backup = card(schemePage, '当前配置 JSON', '包含当前轮盘配置及两端使用中的选区工具栏布局与显示模式，不包含聊天、API 或宿主设置。文本不会作为代码运行。');
       const json = element('textarea', 'stcj-config-json'); json.rows = 8; json.setAttribute('aria-label', '轮盘配置 JSON'); json.spellcheck = false; backup.append(json);
       const backupTools = element('div', 'stcj-editor-tools'); backup.append(backupTools);
       button(backupTools, '生成可复制 JSON', () => {
         const out = normalizeRadialConfig(config); delete out.schemes;
+        if (!dependencies.schemeLibraryStatus().loaded) { status.textContent = '请等待方案文件加载完成'; return; }
+        try { Object.assign(out, selectionBackup(dependencies.getSchemeLibrary(), dependencies.getSelectionSettings())); }
+        catch (error) { status.textContent = error.message; return; }
         const bundled = bundledIcons(out); if (bundled.length) out.customIcons = bundled;
         json.value = JSON.stringify(out, null, 2); json.focus(); json.select();
       });
       let includeTriggers = false; field(backup, '导入时包含触发设置', { type: 'checkbox', value: false, hint: '默认保留现有启用状态、快捷键、鼠标和触屏设置。', onChange: v => { includeTriggers = v; } });
-      button(backupTools, '导入 JSON', () => {
+      button(backupTools, '导入 JSON', async () => {
         try {
           if (json.value.length > 1000000) throw new Error('配置超过100万字符上限');
           const raw = JSON.parse(json.value);
           if (!raw || !Array.isArray(raw.menus) || raw.version !== RADIAL_CONFIG_VERSION) throw new Error('仅支持 v4 轮盘配置；旧版本配置已停用');
           const iconNote = mergeImportedIcons(raw);
+          if (raw.selectionActions) {
+            if (!dependencies.schemeLibraryStatus().loaded) throw new Error('方案文件尚未加载');
+            const { library, settings, added } = mergeSelectionBackup(dependencies.getSchemeLibrary(), raw);
+            if (added) await dependencies.saveSchemeLibrary(library);
+            if (!includeTriggers) settings.enabled = dependencies.getSelectionSettings().enabled;
+            dependencies.saveSelectionSettings(settings); refreshSelection();
+          }
           const next = normalizeRadialConfig(raw);
           for (const key of includeTriggers ? Object.keys(next).filter(k => k !== 'schemes') : ['menus', 'appearance', 'radius', 'panelTheme']) config[key] = next[key];
           config.cancelDistance = Math.max(config.cancelDistance, config.radius + 40); undo.clear(); menuId = 'main';
@@ -700,22 +743,12 @@ export function createFeature({ dependencies }) {
       });
       return renderSchemes;
     }
-    // Every icon reference an import/export payload can carry: live menus, legacy combined schemes,
-    // action/appearance schemes and the centre icon.
-    function visitIconRefs(raw, visit) {
-      const item = i => { if (i && typeof i === 'object') visit({ get: () => i.iconId, set: v => { i.iconId = v; } }); };
-      const menus = list => { for (const m of Array.isArray(list) ? list : []) (Array.isArray(m?.items) ? m.items : []).forEach(item); };
-      const appearanceRef = a => { if (a && typeof a === 'object') visit({ get: () => a.centerIconId, set: v => { a.centerIconId = v; } }); };
-      menus(raw.menus); appearanceRef(raw.appearance);
-      for (const s of Array.isArray(raw.schemes) ? raw.schemes : []) { menus(s?.menus); appearanceRef(s?.appearance); }
-      for (const s of Array.isArray(raw.actions) ? raw.actions : []) menus(s?.menus);
-      for (const s of Array.isArray(raw.appearances) ? raw.appearances : []) appearanceRef(s?.appearance);
-    }
     // Merges bundled icons (config backups: customIcons, scheme files: icons) into the icon file;
     // id clashes with different shapes are remapped in `raw`. Only the icon file write is asynchronous.
     function mergeImportedIcons(raw) {
       const source = Array.isArray(raw.customIcons) ? raw.customIcons : Array.isArray(raw.icons) ? raw.icons : [];
-      const incoming = source.map(normalizeUserIcon).filter(Boolean);
+      const used = new Set(); visitIconRefs(raw, ref => used.add(ref.get()));
+      const incoming = source.map(normalizeUserIcon).filter(icon => icon && used.has(`user:${icon.id}`));
       if (!incoming.length) return '';
       const list = getUserIcons().slice(), remap = new Map(); let added = 0;
       for (const icon of incoming) {
@@ -791,7 +824,7 @@ export function createFeature({ dependencies }) {
         renderEditor(); renderAppearance(); renderPreviews();
         previews.forEach(p => { if (visible(p.pageId)) observer?.observe(p.canvas); });
       }
-      if (visible('actions') || visible('appearance') || visible('schemes') || visible('toolbar')) loadLibraries();
+      if (['actions', 'appearance', 'schemes', 'toolbar', 'selection'].some(visible)) loadLibraries();
     }
     detachObserver = () => { mounted = false; pausePreviews(); offIcons?.(); offSchemes(); };
     function refreshActions() {
@@ -800,7 +833,7 @@ export function createFeature({ dependencies }) {
       renderEditor();
       if (visible('actions') || visible('appearance')) renderPreviews();
     }
-    return { activate, pickIcon, refreshActions };
+    return { activate, pickIcon, refreshActions, schemeTransfer };
   }
   return { mountRadialSettings, destroyRadialSettings };
 }

@@ -59,10 +59,52 @@ test('scheme store migrates settings schemes to the file only after the write su
   delete globalThis.fetch; delete globalThis.window;
 });
 
+test('legacy selection layout is not retired until the shared file is saved', async t => {
+  const { createFeature } = await load('scheme-store.js');
+  const items = [{ type: 'script', id: 'my-script', iconId: 'tb:copy' }, { type: 'plugin', id: 'quickEdit' }];
+  const old = { enabled: true, iconsOnly: true, items };
+  const ext = { selectionActions: old };
+  const ctx = { extensionSettings: { 'ST-Chat-Jumper': ext } };
+  globalThis.window = { SillyTavern: { getContext: () => ctx } };
+  let fail = true;
+  globalThis.fetch = async (_, init) => init?.method === 'POST' ? { ok: !fail, status: fail ? 500 : 200 } : { status: 404 };
+  t.after(() => { delete globalThis.window; delete globalThis.fetch; });
+  const store = createFeature({ dependencies: { getRadialConfig: () => ({ schemes: [] }) } });
+  await store.loadSchemeLibrary();
+  assert.equal(ext.selectionActions, old);
+  fail = false;
+  const { selections } = await store.loadSchemeLibrary(true);
+  const binding = { scheme: selections[0].id, mode: 'icon' };
+  assert.deepEqual(ext.selectionActions, { enabled: true, inEditor: false, pc: binding, mobile: binding });
+  assert.deepEqual(selections[0].rows, [{ items }]);
+});
+
+test('selection backups preserve repeated references, remap shared ids once and never import script bodies', async () => {
+  const { mergeSelectionBackup, normalizeSchemeLibrary, schemeExport } = await load('scheme-store.js');
+  const { selectionBackup, selectionSettings } = await load('selection-layout.js');
+  const script = { type: 'script', id: 'example', name: '短名' };
+  const settings = selectionSettings({ pc: { scheme: 'my' }, mobile: { scheme: 'my' } });
+  assert.equal(settings.pc.mode, 'text'); assert.equal(settings.mobile.mode, 'icon');
+  const rows = [{ items: [script] }, { line: true, items: [{ separator: true }, { ...script, children: [script] }] }];
+  const lib = normalizeSchemeLibrary({ selections: [{ id: 'my', rows, label: '日常' }] });
+  const raw = selectionBackup(lib, settings);
+  const child = raw.selections[0].rows[1].items[1].children[0];
+  child.script = 'do not import'; child.children = [script];
+  const result = mergeSelectionBackup(lib, raw);
+  assert.equal(result.added, 1);
+  const copy = result.library.selections[1];
+  assert.notEqual(copy.id, 'my'); assert.equal(copy.label, '日常 (2)');
+  assert.equal(result.settings.pc.scheme, copy.id); assert.equal(result.settings.mobile.scheme, copy.id);
+  const { type, id, ...menu } = rows[1].items[1];
+  assert.deepEqual(copy.rows, [rows[0], { line: true, items: [{ separator: true }, menu] }]);
+  assert.ok(!JSON.stringify(schemeExport(lib)).includes('do not import'));
+});
+
 test('icon usage counts saved schemes and deleting an icon strips library references', async () => {
   const { iconUsage, stripIconFromLibrary } = await load('icon-store.js');
   const lib = { actions: [{ menus: JSON.parse(JSON.stringify(menus)) }], appearances: [{ appearance: { centerIconId: 'user:x1' } }] };
-  assert.equal(iconUsage({ menus: [], appearance: {} }, 'user:x1', lib), 2);
+  lib.selections = [{ rows: [{ items: [{ iconId: 'user:x1', children: [{ iconId: 'user:x1' }] }] }] }];
+  assert.equal(iconUsage({ menus: [], appearance: {} }, 'user:x1', lib), 4);
   assert.equal(stripIconFromLibrary(lib, 'user:x1'), true);
   assert.equal(iconUsage({ menus: [], appearance: {} }, 'user:x1', lib), 0);
 });

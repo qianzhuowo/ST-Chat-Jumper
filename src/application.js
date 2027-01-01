@@ -5,6 +5,7 @@ import * as utilities from './utilities.js';
 import * as host from './host.js';
 import * as navigation from './navigation.js';
 import * as editing from './editing.js';
+import * as selectionActions from './selection-actions.js';
 import * as selection from './selection.js';
 import * as messageContent from './message-content.js';
 import * as range from './range.js';
@@ -30,7 +31,7 @@ import * as swipePreviewer from './swipe-previewer.js';
 import * as frameBridge from './frame-bridge.js';
 import { createState } from './state.js';
 
-const features = [frameBridge, radialConfig, schemeStore, iconStore, actionRegistry, radialView, radial, radialSettings, settings, icons, utilities, host, navigation, editing, selection, messageContent, range, actions, toolbar, toolbarEntry, outline, swipePreviewer, favoritePreview, favoriteManager, favoriteStore, favoriteActions, favoritePanel, chatLifecycle, settingsUI, lifecycle];
+const features = [frameBridge, radialConfig, schemeStore, iconStore, actionRegistry, radialView, radial, radialSettings, settings, icons, utilities, host, navigation, editing, selection, selectionActions, messageContent, range, actions, toolbar, toolbarEntry, outline, swipePreviewer, favoritePreview, favoriteManager, favoriteStore, favoriteActions, favoritePanel, chatLifecycle, settingsUI, lifecycle];
 
 /** Compose an isolated instance. Host imports are injected only at the entry point. */
 export function createApplication(hostImports) {
